@@ -78,6 +78,8 @@ class RunStats:
     firsay: int = -1
     x_posts: int = -1
     x_gigs: int = 0
+    gig_new: int = 0
+    outbox: str = ""
     x_error: str = ""
     sent: int = 0
     scanned: int = 0
@@ -93,6 +95,8 @@ class RunStats:
             f"x_posts={'skip' if self.x_posts < 0 else self.x_posts}", f"x_gigs={self.x_gigs}",
             f"sent={self.sent}", f"scanned={self.scanned}", f"seconds={self.seconds:.0f}",
         ]
+        if self.outbox:
+            parts.append(self.outbox)
         if self.x_error:
             parts.append(f"x_error={self.x_error}")
         if self.error:
@@ -435,7 +439,8 @@ def x_search_wanted() -> bool:
 
 def x_search_due(connection) -> bool:
     every = max(30, _int_env("GIG_X_INTERVAL_MIN", 180))
-    return x_search_wanted() and due(connection, X_SEARCH_KEY, every)
+    forced = os.getenv("X_SEARCH_NOW", "").strip().casefold() in {"1", "true"}
+    return x_search_wanted() and (forced or due(connection, X_SEARCH_KEY, every))
 
 
 async def search_x(pipeline, connection, stats: RunStats) -> None:
@@ -464,6 +469,22 @@ async def drain(client, storage) -> int:
         if batch < 20:
             break
     return sent
+
+
+def outbox_summary(connection) -> str:
+    """Queue counts by kind of target plus the last error class, no texts (the log is public)."""
+    rows = connection.execute(
+        """SELECT CASE WHEN target LIKE 'bot:%' THEN 'bot' ELSE 'tg' END, status, COUNT(*)
+           FROM outbox WHERE created_at >= datetime('now', '-1 day') GROUP BY 1, 2"""
+    ).fetchall()
+    counts = ",".join(f"{kind}_{status}={count}" for kind, status, count in rows) or "empty"
+    error = connection.execute(
+        "SELECT last_error FROM outbox WHERE last_error != '' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    text = f"outbox24h={counts}"
+    if error:
+        text += " last_send_error=" + str(error[0]).splitlines()[0][:80].replace(" ", "_")
+    return text
 
 
 def make_client(settings):
@@ -542,6 +563,7 @@ async def run(with_x: bool) -> RunStats:
                     ),
                 )
         stats.sent = await drain(client, storage)
+        stats.outbox = outbox_summary(connection)
     except Exception as exc:
         stats.error = type(exc).__name__
         LOGGER.error("Запуск упал:\n%s", traceback.format_exc())
