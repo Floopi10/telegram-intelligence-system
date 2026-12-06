@@ -43,6 +43,10 @@ from zoneinfo import ZoneInfo
 LOGGER = logging.getLogger("offer_parser.batch")
 MSK = ZoneInfo("Europe/Moscow")
 X_SEARCH_KEY = "x_search_at"
+READ_KEY = "read_at"
+# Dialogs come newest first: stop at the first one whose last message predates the previous read
+# by more than this, so a run asks Telegram for one page of dialogs instead of all of them.
+READ_OVERLAP_S = 600
 FIRSAY_KEY = "firsay_at"
 
 
@@ -76,6 +80,8 @@ class RunStats:
     x_gigs: int = 0
     x_error: str = ""
     sent: int = 0
+    scanned: int = 0
+    seconds: float = 0.0
     error: str = ""
     notes: list[str] = field(default_factory=list)
 
@@ -85,7 +91,7 @@ class RunStats:
             f"messages={self.messages}", f"kol={self.kol}", f"gigs={self.gigs}",
             f"firsay={'skip' if self.firsay < 0 else self.firsay}",
             f"x_posts={'skip' if self.x_posts < 0 else self.x_posts}", f"x_gigs={self.x_gigs}",
-            f"sent={self.sent}",
+            f"sent={self.sent}", f"scanned={self.scanned}", f"seconds={self.seconds:.0f}",
         ]
         if self.x_error:
             parts.append(f"x_error={self.x_error}")
@@ -338,26 +344,36 @@ async def read_telegram(client, pipeline, connection, stats: RunStats) -> None:
     include_archived = os.getenv("PARSER_INCLUDE_ARCHIVED", "0").strip() == "1"
     before = _decisions(connection, (KOL_STREAM, GIG_STREAM))
 
+    last_read = kv_get(connection, READ_KEY)
+    since = None if bootstrap or last_read is None else float(last_read) - READ_OVERLAP_S
+    read_started = time.time()
     dialogs = []
     async for dialog in client.iter_dialogs(archived=None if include_archived else False, ignore_migrated=True):
+        stats.scanned += 1
+        if since is not None and not dialog.pinned and dialog.date is not None and dialog.date.timestamp() < since:
+            break
         if wanted_dialog(dialog, allowed, skip):
             dialogs.append(dialog)
-    stats.chats = len(dialogs)
     for dialog in dialogs:
         top = int(getattr(dialog.dialog, "top_message", 0) or 0)
         title = dialog.name or ""
         last = cursors.get(dialog.id)
-        if last is None:
-            # First sight of a chat (or the very first run): start from its newest message.
+        if last is None and since is None:
+            # The very first run: start every chat from its newest message.
             save_cursor(connection, dialog.id, top, title)
             stats.new_chats += 1
             continue
+        if last is None:
+            # A chat seen for the first time later (joined, or quiet until now): read only the
+            # messages posted since the previous run, never its history.
+            stats.new_chats += 1
+            last = 0
         if top <= last:
             continue
         stats.active_chats += 1
         messages = []
         try:
-            async for message in client.iter_messages(dialog.input_entity, min_id=last, limit=max_per_chat):
+            async for message in client.iter_messages(dialog.input_entity, min_id=last, limit=max_per_chat if last else 50):
                 messages.append(message)
         except Exception as exc:  # one broken chat must not stop the run
             LOGGER.warning("Чат %s не прочитан: %s", dialog.id, exc)
@@ -365,6 +381,8 @@ async def read_telegram(client, pipeline, connection, stats: RunStats) -> None:
         newest = last
         for message in sorted(messages, key=lambda item: item.id):
             newest = max(newest, message.id)
+            if since is not None and last == 0 and message.date.timestamp() < since:
+                continue
             if message.out or not (message.raw_text or "").strip():
                 continue
             stats.messages += 1
@@ -372,6 +390,8 @@ async def read_telegram(client, pipeline, connection, stats: RunStats) -> None:
             await pipeline.handle(message)
         save_cursor(connection, dialog.id, max(newest, top if len(messages) < max_per_chat else newest), title)
         connection.commit()
+    kv_set(connection, READ_KEY, str(read_started))
+    stats.chats = int(connection.execute("SELECT COUNT(*) FROM chat_cursors").fetchone()[0])
     connection.commit()
     after = _decisions(connection, (KOL_STREAM, GIG_STREAM))
     stats.kol = after[0] - before[0]
@@ -533,7 +553,8 @@ async def run(with_x: bool) -> RunStats:
             if not sent:
                 send_alert_via_bot(text)
     finally:
-        record_run(connection, started, time.monotonic() - clock, stats)
+        stats.seconds = time.monotonic() - clock
+        record_run(connection, started, stats.seconds, stats)
         if client is not None:
             try:
                 await client.disconnect()
