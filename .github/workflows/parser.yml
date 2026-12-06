@@ -11,6 +11,10 @@ on:
         description: "Search X now, whatever the interval says"
         type: boolean
         default: false
+      kol_scan:
+        description: "Instead of a normal run: scan the account for KOL offers (every 2 weeks)"
+        type: boolean
+        default: false
 
 # one run at a time: runs share the state (cursors, outbox)
 concurrency:
@@ -68,6 +72,7 @@ jobs:
 
       - name: Is the X search due
         id: x
+        if: inputs.kol_scan != true
         run: echo "due=$(python -m offer_parser.batch --x-due)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium
@@ -86,7 +91,9 @@ jobs:
       - name: Run
         id: run
         run: |
-          if [ "${{ steps.x.outputs.due }}" = "1" ]; then
+          if [ "${{ inputs.kol_scan }}" = "true" ]; then
+            python -m offer_parser.kol_scan
+          elif [ "${{ steps.x.outputs.due }}" = "1" ]; then
             python -m offer_parser.batch --x
           else
             python -m offer_parser.batch
