@@ -1,0 +1,122 @@
+"""X search for writer gigs from a GitHub Actions run: headless Chromium with the account's cookies.
+
+The old setup asked a collector on its own VM; that VM is gone, so the run starts Playwright
+itself, loads the cookies from the secret X_COOKIES and opens the "Latest" tab of x.com/search
+for every query of x_gig_search (services/x-collector/x_search.py does the page work). Read only:
+write operations are aborted by the same guard the collector used.
+
+X_COOKIES: either the JSON export of a cookie extension (a list of {"name", "value", ...}) or a
+header line "auth_token=...; ct0=...". Only auth_token and ct0 are required.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import sys
+import time
+from pathlib import Path
+
+LOGGER = logging.getLogger(__name__)
+COLLECTOR_DIR = Path(__file__).resolve().parents[3] / "services" / "x-collector"
+BLOCKED = (
+    "CreateTweet", "DeleteTweet", "FavoriteTweet", "UnfavoriteTweet",
+    "CreateRetweet", "DeleteRetweet", "CreateBookmark", "DeleteBookmark",
+    "CreateFriendship", "DestroyFriendship", "SendMessage", "/logout",
+)
+NEEDED = ("auth_token", "ct0")
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+def parse_cookies(raw: str) -> list[dict]:
+    """Playwright cookies for .x.com from either a JSON export or a Cookie header line."""
+    raw = (raw or "").strip()
+    pairs: dict[str, str] = {}
+    if raw.startswith("[") or raw.startswith("{"):
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            data = data.get("cookies", [data])
+        for item in data:
+            name, value = str(item.get("name") or ""), str(item.get("value") or "")
+            domain = str(item.get("domain") or ".x.com")
+            if name and value and ("x.com" in domain or "twitter.com" in domain):
+                pairs[name] = value
+    else:
+        for part in raw.replace("\n", ";").split(";"):
+            if "=" in part:
+                name, value = part.split("=", 1)
+                if name.strip() and value.strip():
+                    pairs[name.strip()] = value.strip().strip('"')
+    missing = [name for name in NEEDED if name not in pairs]
+    if missing:
+        raise ValueError(f"в X_COOKIES нет {', '.join(missing)}")
+    return [
+        {"name": name, "value": value, "domain": ".x.com", "path": "/", "secure": True,
+         "httpOnly": name == "auth_token", "sameSite": "None"}
+        for name, value in pairs.items()
+    ]
+
+
+def collect(queries: tuple[str, ...], cookies: list[dict], *, pause_s: float, limit: int = 30) -> list[dict]:
+    """Posts of every query (sync Playwright; run it in a thread). Raises x_search.LoginRequired."""
+    if str(COLLECTOR_DIR) not in sys.path:
+        sys.path.insert(0, str(COLLECTOR_DIR))
+    import x_search
+    from playwright.sync_api import sync_playwright
+
+    posts: list[dict] = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            headless=True, args=["--disable-gpu", "--disable-dev-shm-usage", "--no-first-run"],
+        )
+        try:
+            context = browser.new_context(
+                user_agent=USER_AGENT, locale="en-US", viewport={"width": 1280, "height": 2000},
+            )
+            context.add_cookies(cookies)
+            page = context.new_page()
+
+            def guard(route):
+                request = route.request
+                if any(operation in request.url for operation in BLOCKED) or request.resource_type in {"image", "media", "font"}:
+                    route.abort()
+                else:
+                    route.continue_()
+
+            page.route("**/*", guard)
+            for index, query in enumerate(queries):
+                if index:
+                    time.sleep(pause_s)
+                result = x_search.search_page(page, query, limit=limit)
+                posts.extend(result["posts"])
+        finally:
+            browser.close()
+    return posts
+
+
+async def search_round(pipeline) -> tuple[int, int]:
+    """One round of all queries through the gig filter. Returns (posts seen, gigs found)."""
+    from .gig_pipeline import process_gig
+    from .x_gig_search import queries, to_event
+
+    cookies = parse_cookies(os.getenv("X_COOKIES", ""))
+    try:
+        pause = max(5.0, float(os.getenv("GIG_X_PAUSE_S", "20")))
+    except ValueError:
+        pause = 20.0
+    posts = await asyncio.to_thread(collect, queries(), cookies, pause_s=pause)
+    seen = found = 0
+    unique: dict[str, dict] = {str(post.get("id")): post for post in posts}
+    for post in unique.values():
+        converted = to_event(post)
+        if converted is None:
+            continue
+        event, title, url = converted
+        seen += 1
+        found += bool(await process_gig(pipeline, event, event.raw_text, title, url=url))
+    LOGGER.info("X: постов %s, вакансий %s", seen, found)
+    return seen, found
