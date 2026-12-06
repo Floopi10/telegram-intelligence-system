@@ -117,6 +117,19 @@ class BatchReadTest(unittest.TestCase):
         self.run_once(client)
         self.assertEqual(client.history_calls, [])
 
+    def test_a_kol_offer_that_is_also_a_gig_reaches_the_friend_too(self):
+        both = "Looking for a ghostwriter for my X account. 3 threads a week, $400/month. DM me"
+        client = FakeClient({-1001: [FakeMessage(-1001, 5, "old")]})
+        self.run_once(client)
+        client.chats[-1001] += [FakeMessage(-1001, 6, both)]
+        stats = self.run_once(client)
+        self.assertEqual((stats.kol, stats.gigs), (1, 1))
+        self.assertEqual(sorted(target for target, _ in self.outbox()), ["bot:111", "bot:222", "me"])
+        # the same ask reposted in another chat: the friend does not get it twice
+        client.chats[-1002] = [FakeMessage(-1002, 1, "old", age_min=1), FakeMessage(-1002, 2, both)]
+        self.run_once(client)
+        self.assertEqual(sum(target.startswith("bot:") for target, _ in self.outbox()), 2)
+
     def test_a_chat_joined_later_starts_from_its_newest_message(self):
         client = FakeClient({-1001: [FakeMessage(-1001, 1, "x")]})
         self.run_once(client)
