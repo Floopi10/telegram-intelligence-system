@@ -18,12 +18,12 @@ GIG_ASK = "Ищем реплай-гаев в команду, оплата за �
 
 
 class FakeMessage:
-    def __init__(self, chat_id: int, message_id: int, text: str, out: bool = False):
+    def __init__(self, chat_id: int, message_id: int, text: str, out: bool = False, age_min: int = 3):
         self.chat_id = chat_id
         self.id = message_id
         self.raw_text = text
         self.out = out
-        self.date = datetime.now(timezone.utc) - timedelta(minutes=3)
+        self.date = datetime.now(timezone.utc) - timedelta(minutes=age_min)
         self.sender = SimpleNamespace(username="hirer")
 
     async def get_chat(self):
@@ -37,17 +37,21 @@ class FakeClient:
     def __init__(self, chats: dict[int, list[FakeMessage]]):
         self.chats = chats
         self.history_calls: list[tuple[int, int]] = []
+        self.scanned = 0
 
     def dialog(self, chat_id: int):
-        top = max((m.id for m in self.chats[chat_id]), default=0)
+        top = max(self.chats[chat_id], key=lambda m: m.id, default=None)
         return SimpleNamespace(
-            id=chat_id, name=f"chat {chat_id}", is_group=True, is_channel=False,
-            dialog=SimpleNamespace(top_message=top), input_entity=chat_id,
+            id=chat_id, name=f"chat {chat_id}", is_group=True, is_channel=False, pinned=False,
+            dialog=SimpleNamespace(top_message=top.id if top else 0), input_entity=chat_id,
+            date=top.date if top else datetime(2020, 1, 1, tzinfo=timezone.utc),
         )
 
     async def iter_dialogs(self, **_kwargs):
-        for chat_id in self.chats:
-            yield self.dialog(chat_id)
+        # like Telegram: newest top message first
+        for dialog in sorted((self.dialog(c) for c in self.chats), key=lambda d: d.date, reverse=True):
+            self.scanned += 1
+            yield dialog
 
     async def iter_messages(self, entity, min_id: int, limit: int):
         self.history_calls.append((entity, min_id))
@@ -116,10 +120,31 @@ class BatchReadTest(unittest.TestCase):
     def test_a_chat_joined_later_starts_from_its_newest_message(self):
         client = FakeClient({-1001: [FakeMessage(-1001, 1, "x")]})
         self.run_once(client)
-        client.chats[-1003] = [FakeMessage(-1003, 40, KOL_ASK)]
+        # joined now, its newest message is older than the previous read: nothing to send
+        client.chats[-1003] = [FakeMessage(-1003, 40, KOL_ASK, age_min=600)]
         stats = self.run_once(client)
-        self.assertEqual((stats.new_chats, stats.messages), (1, 0))
+        self.assertEqual((stats.new_chats, stats.messages), (0, 0))  # not even reached by the scan
         self.assertEqual(self.outbox(), [])
+
+    def test_the_scan_stops_at_chats_without_news_since_the_last_read(self):
+        client = FakeClient({-1001: [FakeMessage(-1001, 5, "old", age_min=600)],
+                             -1002: [FakeMessage(-1002, 9, "old", age_min=900)],
+                             -1003: [FakeMessage(-1003, 3, "recent")]})
+        self.run_once(client)
+        client.scanned = 0
+        client.chats[-1003].append(FakeMessage(-1003, 4, KOL_ASK))
+        stats = self.run_once(client)
+        self.assertEqual(client.scanned, 2)  # -1003, then -1001 (older than the last read): stop
+        self.assertEqual((stats.messages, stats.kol, stats.chats), (1, 1, 3))
+
+    def test_a_chat_seen_later_gives_only_messages_since_the_last_read(self):
+        client = FakeClient({-1001: [FakeMessage(-1001, 1, "x")]})
+        self.run_once(client)
+        client.chats[-1004] = [FakeMessage(-1004, 7, KOL_ASK + " old", age_min=600),
+                               FakeMessage(-1004, 8, KOL_ASK)]
+        stats = self.run_once(client)
+        self.assertEqual((stats.new_chats, stats.messages, stats.kol), (1, 1, 1))
+        self.assertEqual(batch.load_cursors(self.storage.connection)[-1004], 8)
 
     def test_health_report_counts_runs_and_streams(self):
         client = FakeClient({-1001: [FakeMessage(-1001, 5, "old")]})
