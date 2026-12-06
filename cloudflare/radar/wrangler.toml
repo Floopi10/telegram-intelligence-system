@@ -1,0 +1,19 @@
+# Radar mini app + Obsidian bot. Setup: cloudflare/radar/README.md
+name = "radar-bot"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+rules = [{ type = "Text", globs = ["**/*.html"], fallthrough = true }]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "radar"
+database_id = "28ddfcee-ad41-4955-952c-0ef052da4b30"
+migrations_dir = "migrations"
+
+[observability]
+enabled = true
+
+# Secrets (wrangler secret put): TELEGRAM_BOT_TOKEN, ALLOWED_USER_IDS, WEBHOOK_SECRET,
+# RADAR_INGEST_TOKEN, PULL_TOKEN. deploy/radar-secrets.ps1 sets them all.

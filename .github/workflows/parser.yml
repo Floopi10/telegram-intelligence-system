@@ -1,7 +1,7 @@
 name: parser
 
 # One short run: new messages since the last run -> KOL offers to Saved Messages, writer gigs to the
-# friend's bot, Firsay feed, daily health report. No GitHub schedule (it fires late or never): the
+# friend's bot, Firsay feed, daily health report, new items for the Radar mini app. No GitHub schedule (it fires late or never): the
 # Cloudflare Worker hermes-dispatch dispatches this workflow every 10 minutes.
 # Setup and secrets: deploy/GITHUB_ACTIONS.md
 on:
@@ -46,6 +46,10 @@ jobs:
       HEALTH_REPORT_HOUR_MSK: ${{ vars.HEALTH_REPORT_HOUR_MSK || '9' }}
       NOTIFY_TARGET: me
       X_SEARCH_NOW: ${{ inputs.x_now }}
+      # Radar mini app (Cloudflare Worker radar-bot): new offers, gigs and X posts after each run
+      RADAR_URL: ${{ vars.RADAR_URL }}
+      RADAR_INGEST_TOKEN: ${{ secrets.RADAR_INGEST_TOKEN }}
+      X_RADAR: ${{ vars.X_RADAR }}
     defaults:
       run:
         working-directory: apps/telegram-offer-parser

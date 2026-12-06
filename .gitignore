@@ -40,3 +40,8 @@ Thumbs.db
 .idea/
 .vscode/
 
+
+# Cloudflare Worker local state
+.dev.vars
+.wrangler/
+node_modules/
