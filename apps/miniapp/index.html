@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="Вакансии, X-находки и knowledge из Telegram-источников">
+  <meta name="description" content="Офферы, вакансии и X-находки из Telegram-источников">
   <title>Floopi Radar</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230e151c'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%237ee0b5' stroke-width='2' opacity='.45'/%3E%3Ccircle cx='16' cy='16' r='3.2' fill='%237ee0b5'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -126,7 +126,8 @@
     .sk{height:96px;border-radius:var(--r-md);border:1px solid var(--line);background:linear-gradient(100deg,var(--surface) 30%,var(--raise) 50%,var(--surface) 70%);background-size:220% 100%;animation:shimmer 1.4s linear infinite}
     .sk.short{height:70px}@keyframes shimmer{to{background-position:-220% 0}}
 
-    nav{position:fixed;z-index:var(--z-nav);left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 12px);width:min(calc(100% - 24px),560px);display:grid;grid-template-columns:repeat(5,1fr);gap:2px;padding:5px;border-radius:20px;background:rgba(14,20,26,.82);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);border:1px solid var(--line-strong);box-shadow:0 20px 40px -18px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.05)}
+    nav{position:fixed;z-index:var(--z-nav);left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 12px);width:min(calc(100% - 24px),560px);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:5px;border-radius:20px;background:rgba(14,20,26,.82);-webkit-backdrop-filter:blur(18px) saturate(140%);backdrop-filter:blur(18px) saturate(140%);border:1px solid var(--line-strong);box-shadow:0 20px 40px -18px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.05)}
+    nav button[hidden]{display:none}
     nav button{position:relative;display:grid;justify-items:center;gap:3px;border:0;background:transparent;color:var(--muted);padding:8px 2px 7px;border-radius:15px;font-size:11px;font-weight:500;transition:color .2s,background .2s}
     nav button svg{width:20px;height:20px}
     nav button.on{color:var(--ink);background:var(--raise)}
@@ -195,7 +196,7 @@
 
 <main class="shell">
   <header class="top">
-    <div class="brand"><div class="mark" aria-hidden="true"><i></i></div><div><h1>Floopi Radar</h1><small>вакансии · X · knowledge</small></div></div>
+    <div class="brand"><div class="mark" aria-hidden="true"><i></i></div><div><h1>Floopi Radar</h1><small>офферы · вакансии · X</small></div></div>
     <button class="refresh" id="refresh" type="button" aria-label="Обновить данные"><svg><use href="#i-refresh"/></svg><span id="updated">загрузка</span></button>
   </header>
 
@@ -237,7 +238,7 @@ const state={data:null,tab:'overview',niche:'Все',sort:'new',query:'',loading
 const TITLES={overview:'Свежие сигналы',vacancies:'Вакансии',offers:'Офферы',twitter:'X Radar',knowledge:'Knowledge'};
 const EMPTY={
   overview:['Пока тихо','Новые сигналы появятся здесь, как только парсер их найдёт.'],
-  vacancies:['Подходящих вакансий нет','Фильтр пропускает только оплачиваемые remote-роли и роли для СНГ.'],
+  vacancies:['Вакансий пока нет','Сюда попадают вакансии гострайтеров из чатов и X, те же, что уходят другу.'],
   offers:['Офферов пока нет','Сюда попадают платные коллабы, KOL- и амбассадор-офферы из твоих чатов и из групп, которые читает Firsay.'],
   twitter:['Сильных X-постов нет','Посты попадают сюда после проверки метриками.'],
   knowledge:['Knowledge пуст','Здесь появятся материалы без промо и мусора.']
@@ -300,7 +301,8 @@ function renderOverview(){
   const s=state.data.stats;const total=(s.accepted+s.duplicates+s.rejected)||1;
   const pct=v=>Math.max(v?1.5:0,v/total*100);
   const max=Math.max(1,...state.data.top_sources.map(x=>x.count));
-  const tiles=[['vacancies',s.vacancies_today,'вакансий сегодня'],['twitter',s.twitter_today,'сильных X'],['knowledge',s.knowledge_today,'knowledge'],['offers',s.offers_today||0,'офферов']];
+  const know=state.data.knowledge.length>0;
+  const tiles=[['vacancies',s.vacancies_today,'вакансий сегодня'],['twitter',s.twitter_today,'сильных X'],know?['knowledge',s.knowledge_today,'knowledge']:['',s.sources_today,'источников сегодня'],['offers',s.offers_today||0,'офферов']];
   box.innerHTML=`<div class="today">${tiles.map(([tab,v,l])=>`<button type="button" ${tab?`data-go="${tab}"`:'tabindex="-1"'}><b class="num">${fmt(v)}</b><span>${l}</span></button>`).join('')}</div>
   <div class="ops">
     <div class="panel"><div class="panel-h"><h2>Фильтр сегодня</h2><span class="num">${fmt(total===1&&!s.accepted?0:total)} сообщ.</span></div>
@@ -375,6 +377,8 @@ function renderNav(){
   document.querySelectorAll('nav button').forEach(b=>{
     const tab=b.dataset.tab;b.classList.toggle('on',tab===state.tab);b.setAttribute('aria-current',tab===state.tab?'page':'false');
     const old=b.querySelector('.badge');if(old)old.remove();
+    // Knowledge is not collected since the move to GitHub Actions: its tab shows only when it has items.
+    if(tab==='knowledge')b.hidden=!!state.data&&!state.data.knowledge.length&&state.tab!=='knowledge';
     if(state.data&&tab!=='overview'){const n=pool(tab).filter(isNew).length;if(n)b.insertAdjacentHTML('beforeend',`<span class="badge">${n>99?'99+':n}</span>`)}
   });
 }
@@ -417,7 +421,7 @@ async function saveItem(x){
     if(!r.ok)throw new Error(r.status);
     const d=await r.json();x.saved=true;haptic('medium');
     btn.classList.add('done');btn.innerHTML=icon('i-check')+'Уже в Obsidian';
-    toast(d.already?'Уже было в Obsidian':'Сохранено в Obsidian');renderList();
+    toast(d.already?'Уже было в Obsidian':d.queued?'В очереди: компьютер положит в Obsidian':'Сохранено в Obsidian');renderList();
   }catch(e){btn.disabled=false;btn.innerHTML=icon('i-vault')+'В Obsidian';toast('Не удалось сохранить')}
 }
 async function hideItem(x){

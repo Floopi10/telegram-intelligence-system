@@ -81,6 +81,8 @@ class RunStats:
     gig_new: int = 0
     outbox: str = ""
     x_error: str = ""
+    x_links: int = 0
+    radar: str = ""
     sent: int = 0
     scanned: int = 0
     seconds: float = 0.0
@@ -99,6 +101,8 @@ class RunStats:
             parts.append(self.outbox)
         if self.x_error:
             parts.append(f"x_error={self.x_error}")
+        if self.radar:
+            parts.append(f"x_links={self.x_links} {self.radar}")
         if self.error:
             parts.append(f"error={self.error}")
         return "RUN " + " ".join(parts)
@@ -339,8 +343,13 @@ async def read_telegram(client, pipeline, connection, stats: RunStats) -> None:
     from .gig_pipeline import STREAM as GIG_STREAM
     from .kol_pipeline import STREAM as KOL_STREAM
 
+    from . import x_radar
+
     cursors = load_cursors(connection)
     bootstrap = not cursors
+    collect_x = x_radar.enabled()
+    if collect_x:
+        x_radar.ensure_table(connection)
     skip = _ids_env("PARSER_SKIP_CHATS")
     folder_ids = _ids_env("PARSER_FOLDER_IDS")
     allowed = await folder_chats(client, folder_ids)
@@ -404,6 +413,8 @@ async def read_telegram(client, pipeline, connection, stats: RunStats) -> None:
             stats.messages += 1
             pipeline.selected_by_id[dialog.id] = title
             await pipeline.handle(message)
+            if collect_x:
+                stats.x_links += x_radar.note_message(connection, dialog.id, message, title)
         save_cursor(connection, dialog.id, max(newest, top if len(messages) < max_per_chat else newest), title)
         connection.commit()
     kv_set(connection, READ_KEY, str(read_started))
@@ -469,6 +480,23 @@ async def search_x(pipeline, connection, stats: RunStats) -> None:
         kv_set(connection, X_SEARCH_KEY, str(time.time() - (every - 30) * 60))
         return
     kv_set(connection, X_SEARCH_KEY, str(time.time()))
+
+
+def update_radar(connection, stats: RunStats) -> None:
+    """Metrics for the X links, then the new items to the Radar Worker; never fails the run."""
+    from . import radar_push, x_radar
+
+    if not radar_push.enabled():
+        return
+    try:
+        if x_radar.enabled():
+            x_radar.ensure_table(connection)
+            counts = x_radar.refresh(connection)
+            stats.notes.append("x_radar=" + ",".join(f"{key}:{value}" for key, value in counts.items()))
+        stats.radar = radar_push.push(connection)
+    except Exception as exc:  # the Radar is a side view: offers must still reach Saved Messages
+        LOGGER.warning("Radar не обновлён:\n%s", traceback.format_exc())
+        stats.radar = f"radar_error={type(exc).__name__}"
 
 
 async def drain(client, storage) -> int:
@@ -551,6 +579,7 @@ async def run(with_x: bool) -> RunStats:
         firsay_enabled = await pull_firsay(pipeline, connection, data_dir, stats)
         if with_x and x_search_due(connection):
             await search_x(pipeline, connection, stats)
+        update_radar(connection, stats)
         if "bootstrap" in stats.notes:
             storage.enqueue_message(
                 dedupe_key="batch:bootstrap", target=settings.notify_target,
