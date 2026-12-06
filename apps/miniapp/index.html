@@ -196,7 +196,7 @@
 
 <main class="shell">
   <header class="top">
-    <div class="brand"><div class="mark" aria-hidden="true"><i></i></div><div><h1>Floopi Radar</h1><small>офферы · вакансии · X</small></div></div>
+    <div class="brand"><div class="mark" aria-hidden="true"><i></i></div><div><h1>Floopi Radar</h1><small>офферы · X</small></div></div>
     <button class="refresh" id="refresh" type="button" aria-label="Обновить данные"><svg><use href="#i-refresh"/></svg><span id="updated">загрузка</span></button>
   </header>
 
@@ -301,8 +301,8 @@ function renderOverview(){
   const s=state.data.stats;const total=(s.accepted+s.duplicates+s.rejected)||1;
   const pct=v=>Math.max(v?1.5:0,v/total*100);
   const max=Math.max(1,...state.data.top_sources.map(x=>x.count));
-  const know=state.data.knowledge.length>0;
-  const tiles=[['vacancies',s.vacancies_today,'вакансий сегодня'],['twitter',s.twitter_today,'сильных X'],know?['knowledge',s.knowledge_today,'knowledge']:['',s.sources_today,'источников сегодня'],['offers',s.offers_today||0,'офферов']];
+  const know=state.data.knowledge.length>0,jobs=state.data.vacancies.length>0;
+  const tiles=[jobs?['vacancies',s.vacancies_today,'вакансий сегодня']:['',s.sources_today,'источников сегодня'],['twitter',s.twitter_today,'сильных X'],know?['knowledge',s.knowledge_today,'knowledge']:['',state.data.hidden_count,'скрыто'],['offers',s.offers_today||0,'офферов']];
   box.innerHTML=`<div class="today">${tiles.map(([tab,v,l])=>`<button type="button" ${tab?`data-go="${tab}"`:'tabindex="-1"'}><b class="num">${fmt(v)}</b><span>${l}</span></button>`).join('')}</div>
   <div class="ops">
     <div class="panel"><div class="panel-h"><h2>Фильтр сегодня</h2><span class="num">${fmt(total===1&&!s.accepted?0:total)} сообщ.</span></div>
@@ -377,8 +377,8 @@ function renderNav(){
   document.querySelectorAll('nav button').forEach(b=>{
     const tab=b.dataset.tab;b.classList.toggle('on',tab===state.tab);b.setAttribute('aria-current',tab===state.tab?'page':'false');
     const old=b.querySelector('.badge');if(old)old.remove();
-    // Knowledge is not collected since the move to GitHub Actions: its tab shows only when it has items.
-    if(tab==='knowledge')b.hidden=!!state.data&&!state.data.knowledge.length&&state.tab!=='knowledge';
+    // Knowledge and vacancies are not sent to the Radar now: their tabs show only when they have items.
+    if(tab==='knowledge'||tab==='vacancies')b.hidden=!!state.data&&!state.data[tab].length&&state.tab!==tab;
     if(state.data&&tab!=='overview'){const n=pool(tab).filter(isNew).length;if(n)b.insertAdjacentHTML('beforeend',`<span class="badge">${n>99?'99+':n}</span>`)}
   });
 }

@@ -55,6 +55,7 @@ jobs:
       RADAR_URL: ${{ vars.RADAR_URL }}
       RADAR_INGEST_TOKEN: ${{ secrets.RADAR_INGEST_TOKEN }}
       X_RADAR: ${{ vars.X_RADAR }}
+      RADAR_KINDS: ${{ vars.RADAR_KINDS }}
     defaults:
       run:
         working-directory: apps/telegram-offer-parser

@@ -5,7 +5,9 @@ GitHub Actions with its database encrypted in the state branch, so each run push
 KOL offers (tab "Офферы"), writer gigs (tab "Вакансии") and X posts that passed the metric gate.
 Items carry chat names and texts, so nothing of them goes to the public log: only counts.
 
-Env: RADAR_URL (https://radar-bot.<subdomain>.workers.dev), RADAR_INGEST_TOKEN.
+Env: RADAR_URL (https://radar-bot.<subdomain>.workers.dev), RADAR_INGEST_TOKEN, RADAR_KINDS (parser
+item kinds to show, comma-separated: offer, gig; default "offer": the owner does not want gigs
+in the Radar for now, they still reach the friend's bot).
 """
 from __future__ import annotations
 
@@ -23,6 +25,11 @@ LOGGER = logging.getLogger("offer_parser.radar_push")
 MSK = ZoneInfo("Europe/Moscow")
 CURSOR_KEY = "radar_offer_id"
 KIND_TO_TAB = {"offer": "offer", "gig": "vacancy"}
+
+
+def radar_kinds() -> dict[str, str]:
+    wanted = {part.strip() for part in os.getenv("RADAR_KINDS", "").split(",") if part.strip()} or {"offer"}
+    return {kind: tab for kind, tab in KIND_TO_TAB.items() if kind in wanted}
 BATCH = 100
 NICHE_PRIORITY = ("Роботы", "BD", "AI", "Финансы", "Безопасность", "Инструменты", "Маркетинг", "Web3", "Контент")
 
@@ -56,18 +63,19 @@ def classify_niche(text: str) -> str:
 
 
 def offer_items(connection: sqlite3.Connection, after_id: int) -> tuple[list[dict], int]:
+    kinds = radar_kinds()
     rows = connection.execute(
         f"""SELECT id, chat_id, message_id, text, score, source_url, chat_title, message_date, item_kind
-            FROM offers WHERE id > ? AND item_kind IN ({",".join("?" * len(KIND_TO_TAB))})
+            FROM offers WHERE id > ? AND item_kind IN ({",".join("?" * len(kinds))})
             ORDER BY id LIMIT 500""",
-        (after_id, *KIND_TO_TAB),
+        (after_id, *kinds),
     ).fetchall()
     last = int(connection.execute("SELECT COALESCE(MAX(id), 0) FROM offers").fetchone()[0])
     items = []
     for row_id, chat_id, message_id, text, score, url, chat_title, date, kind in rows:
         text = str(text or "")
         items.append({
-            "id": f"tg:{chat_id}:{message_id}", "kind": KIND_TO_TAB[kind],
+            "id": f"tg:{chat_id}:{message_id}", "kind": kinds[kind],
             "title": _preview(text, 135), "text": _preview(text, 260), "full_text": text[:6000],
             "score": int(score or 0), "url": url, "source": chat_title, "date": date,
             "niche": classify_niche(text), "metrics": {},

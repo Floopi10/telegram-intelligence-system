@@ -58,14 +58,20 @@ class RadarTest(unittest.TestCase):
         self.storage.save_unique(record(3, "random knowledge"), "knowledge")
         sent = []
         result = radar_push.push(self.db, post=lambda url, token, payload: sent.append(payload) or {"ok": True})
-        self.assertEqual(result, "radar_sent=2")
-        kinds = sorted(item["kind"] for item in sent[0]["items"])
-        self.assertEqual(kinds, ["offer", "vacancy"])
+        self.assertEqual(result, "radar_sent=1")  # gigs stay out unless RADAR_KINDS asks for them
+        self.assertEqual([item["kind"] for item in sent[0]["items"]], ["offer"])
         self.assertIn("day_stats", sent[0])
         self.assertEqual(sent[0]["items"][0]["id"], "tg:-100:1")
         sent.clear()
         self.assertEqual(radar_push.push(self.db, post=lambda *a: sent.append(a[2]) or {}), "radar_sent=0")
         self.assertEqual(sent[0]["items"], [])
+
+    def test_gigs_on_request(self):
+        self.storage.save_unique(record(2, "Ghostwriter needed for X threads, $40 per thread"), "gig")
+        sent = []
+        with mock.patch.dict(os.environ, {"RADAR_KINDS": "offer,gig"}):
+            radar_push.push(self.db, post=lambda *a: sent.append(a[2]) or {})
+        self.assertEqual([item["kind"] for item in sent[0]["items"]], ["vacancy"])
 
     def test_failed_push_keeps_items_queued(self):
         self.storage.save_unique(record(1), "offer")
