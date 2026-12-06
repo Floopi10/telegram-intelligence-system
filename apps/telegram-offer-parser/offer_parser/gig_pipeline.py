@@ -46,6 +46,28 @@ def notified_today(storage) -> int:
     ).fetchone()[0])
 
 
+def _kept_as_other_kind(storage, record: OfferRecord) -> bool:
+    row = storage.connection.execute(
+        "SELECT item_kind FROM offers WHERE chat_id = ? AND message_id = ?", (record.chat_id, record.message_id),
+    ).fetchone()
+    return row is not None and row[0] != KIND
+
+
+def _remember_gig(storage, record: OfferRecord) -> None:
+    import json
+
+    from .dedupe import build_signature
+
+    signature = build_signature(record.text)
+    storage.connection.execute(
+        """INSERT OR IGNORE INTO semantic_items (kind, exact_hash, tokens_json, urls_json, chat_id, message_id)
+           VALUES (?, ?, ?, ?, ?, ?)""",
+        (KIND, signature.exact_hash, json.dumps(signature.tokens, ensure_ascii=False),
+         json.dumps(signature.urls, ensure_ascii=False), record.chat_id, record.message_id),
+    )
+    storage.connection.commit()
+
+
 async def process_gig(pipeline, event, text: str, title: str, *, url: str | None = None) -> bool:
     """Return True when the message is a writer gig (sent, kept or already known)."""
     target = gig_target()
@@ -70,6 +92,11 @@ async def process_gig(pipeline, event, text: str, title: str, *, url: str | None
         matched_rules="gig: " + ", ".join(gig.roles), compensation=gig.pay, source_url=url,
     )
     saved, reason = storage.save_unique(record, KIND)
+    if not saved and reason == "message_duplicate" and _kept_as_other_kind(storage, record):
+        # The same message is also a KOL offer for the owner (one row per message in `offers`):
+        # the friend still gets it, and the gig dedupe remembers it.
+        _remember_gig(storage, record)
+        saved, reason = True, "accepted"
     notify = saved and notified_today(storage) < _int_env("GIG_NOTIFY_LIMIT", 30)
     outcome = "notified" if notify else "over_limit" if saved else reason
     storage.record_decision(

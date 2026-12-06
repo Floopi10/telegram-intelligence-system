@@ -1,14 +1,19 @@
 name: parser
 
 # One short run: new messages since the last run -> KOL offers to Saved Messages, writer gigs to the
-# friend's bot, Firsay feed, daily health report, new items for the Radar mini app. No GitHub schedule (it fires late or never): the
-# Cloudflare Worker hermes-dispatch dispatches this workflow every 10 minutes.
+# friend's bot, Firsay feed, daily health report, new items for the Radar mini app. No GitHub
+# schedule (it fires late or never): the Cloudflare Worker hermes-dispatch dispatches this workflow
+# every 5 minutes.
 # Setup and secrets: deploy/GITHUB_ACTIONS.md
 on:
   workflow_dispatch:
     inputs:
       x_now:
         description: "Search X now, whatever the interval says"
+        type: boolean
+        default: false
+      kol_scan:
+        description: "Instead of a normal run: scan the account for KOL offers (every 2 weeks)"
         type: boolean
         default: false
 
@@ -72,6 +77,7 @@ jobs:
 
       - name: Is the X search due
         id: x
+        if: inputs.kol_scan != true
         run: echo "due=$(python -m offer_parser.batch --x-due)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium
@@ -90,7 +96,9 @@ jobs:
       - name: Run
         id: run
         run: |
-          if [ "${{ steps.x.outputs.due }}" = "1" ]; then
+          if [ "${{ inputs.kol_scan }}" = "true" ]; then
+            python -m offer_parser.kol_scan
+          elif [ "${{ steps.x.outputs.due }}" = "1" ]; then
             python -m offer_parser.batch --x
           else
             python -m offer_parser.batch
