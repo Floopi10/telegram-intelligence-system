@@ -46,14 +46,25 @@ def parse_cookies(raw: str) -> list[dict]:
             if name and value and ("x.com" in domain or "twitter.com" in domain):
                 pairs[name] = value
     else:
-        for part in raw.replace("\n", ";").split(";"):
-            if "=" in part:
-                name, value = part.split("=", 1)
-                if name.strip() and value.strip():
-                    pairs[name.strip()] = value.strip().strip('"')
+        # "auth_token=...; ct0=...", one "name=value" / "name: value" per line, or rows copied
+        # from the DevTools cookie table ("name<TAB>value<TAB>domain...")
+        for part in raw.replace("\r", "").replace("\n", ";").split(";"):
+            part = part.strip()
+            for separator in ("=", "\t", ":", " "):
+                if separator in part:
+                    name, value = part.split(separator, 1)
+                    value = value.strip().split("\t")[0].strip().strip('"')
+                    if name.strip() and value:
+                        pairs[name.strip()] = value
+                    break
     missing = [name for name in NEEDED if name not in pairs]
     if missing:
-        raise ValueError(f"в X_COOKIES нет {', '.join(missing)}")
+        # names only: the values are secrets and the Actions log is public
+        found = ", ".join(sorted(pairs)[:6]) or "ничего"
+        raise ValueError(
+            f"в X_COOKIES нет {', '.join(missing)} "
+            f"(нашлось: {found}; строк {raw.count(chr(10)) + 1}, символов {len(raw)})"
+        )
     return [
         {"name": name, "value": value, "domain": ".x.com", "path": "/", "secure": True,
          "httpOnly": name == "auth_token", "sameSite": "None"}

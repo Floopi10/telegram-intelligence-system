@@ -180,7 +180,7 @@ def record_run(connection: sqlite3.Connection, started: datetime, seconds: float
         (
             started.strftime("%Y-%m-%d %H:%M:%S"), round(seconds, 1), stats.mode, int(not stats.error),
             stats.chats, stats.messages, stats.kol, stats.gigs, stats.firsay, stats.x_posts, stats.x_gigs,
-            stats.x_error[:200], stats.error[:200],
+            stats.x_error[:300], stats.error[:200],
         ),
     )
     connection.commit()
@@ -445,8 +445,12 @@ async def search_x(pipeline, connection, stats: RunStats) -> None:
         seen, found = await x_browser.search_round(pipeline)
         stats.x_posts, stats.x_gigs = seen, found
     except Exception as exc:
-        stats.x_error = f"{type(exc).__name__}: {str(exc)[:120]}"
+        stats.x_error = f"{type(exc).__name__}: {str(exc)[:160]}"
         LOGGER.warning("Поиск в X не удался: %s", stats.x_error)
+        # retry in 30 minutes instead of the full interval (new cookies, a passing X hiccup)
+        every = max(30, _int_env("GIG_X_INTERVAL_MIN", 180))
+        kv_set(connection, X_SEARCH_KEY, str(time.time() - (every - 30) * 60))
+        return
     kv_set(connection, X_SEARCH_KEY, str(time.time()))
 
 
@@ -525,7 +529,8 @@ async def run(with_x: bool) -> RunStats:
             )
         hour = report_hour()
         now_msk = datetime.now(timezone.utc).astimezone(MSK)
-        if 0 <= hour <= 23 and now_msk.hour >= hour:
+        # not on the very first run: no run is recorded yet, the report would say "no runs"
+        if 0 <= hour <= 23 and now_msk.hour >= hour and "bootstrap" not in stats.notes:
             health_target = os.getenv("HEALTH_REPORT_TARGET", "").strip() or settings.notify_target
             day = now_msk.date().isoformat()
             if not connection.execute("SELECT 1 FROM outbox WHERE dedupe_key = ?", (f"health:{day}",)).fetchone():
