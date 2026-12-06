@@ -435,7 +435,8 @@ def x_search_wanted() -> bool:
 
 def x_search_due(connection) -> bool:
     every = max(30, _int_env("GIG_X_INTERVAL_MIN", 180))
-    return x_search_wanted() and due(connection, X_SEARCH_KEY, every)
+    forced = os.getenv("X_SEARCH_NOW", "").strip().casefold() in {"1", "true"}
+    return x_search_wanted() and (forced or due(connection, X_SEARCH_KEY, every))
 
 
 async def search_x(pipeline, connection, stats: RunStats) -> None:

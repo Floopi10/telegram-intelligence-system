@@ -6,6 +6,11 @@ name: parser
 # Setup and secrets: deploy/GITHUB_ACTIONS.md
 on:
   workflow_dispatch:
+    inputs:
+      x_now:
+        description: "Search X now, whatever the interval says"
+        type: boolean
+        default: false
 
 # one run at a time: runs share the state (cursors, outbox)
 concurrency:
@@ -40,6 +45,7 @@ jobs:
       GIG_NOTIFY_LIMIT: ${{ vars.GIG_NOTIFY_LIMIT || '30' }}
       HEALTH_REPORT_HOUR_MSK: ${{ vars.HEALTH_REPORT_HOUR_MSK || '9' }}
       NOTIFY_TARGET: me
+      X_SEARCH_NOW: ${{ inputs.x_now }}
     defaults:
       run:
         working-directory: apps/telegram-offer-parser
