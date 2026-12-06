@@ -483,8 +483,7 @@ def outbox_summary(connection) -> str:
     ).fetchone()
     text = f"outbox24h={counts}"
     if error:
-        text += " last_send_error=" + str(error[0]).split("
-")[0][:80].replace(" ", "_")
+        text += " last_send_error=" + str(error[0]).splitlines()[0][:80].replace(" ", "_")
     return text
 
 
