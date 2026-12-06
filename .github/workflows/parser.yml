@@ -2,7 +2,7 @@ name: parser
 
 # One short run: new messages since the last run -> KOL offers to Saved Messages, writer gigs to the
 # friend's bot, Firsay feed, daily health report. No GitHub schedule (it fires late or never): the
-# Cloudflare Worker hermes-dispatch dispatches this workflow every 10 minutes.
+# Cloudflare Worker hermes-dispatch dispatches this workflow every 5 minutes.
 # Setup and secrets: deploy/GITHUB_ACTIONS.md
 on:
   workflow_dispatch:
