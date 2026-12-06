@@ -178,8 +178,14 @@ class BatchHelpersTest(unittest.TestCase):
                                  '{"name":"ct0","value":"b","domain":".x.com"},'
                                  '{"name":"sid","value":"c","domain":".google.com"}]')
         self.assertEqual({c["name"] for c in exported}, {"auth_token", "ct0"})
-        with self.assertRaises(ValueError):
-            parse_cookies("ct0=only")
+        with self.assertRaises(ValueError) as raised:
+            parse_cookies("ct0=secretvalue")
+        self.assertNotIn("secretvalue", str(raised.exception))
+        self.assertIn("нашлось: ct0", str(raised.exception))
+        devtools = parse_cookies("auth_token\taaa\t.x.com\t/\nct0\tbbb\t.x.com\t/")
+        self.assertEqual({c["name"]: c["value"] for c in devtools}, {"auth_token": "aaa", "ct0": "bbb"})
+        lines = parse_cookies("auth_token: aaa\nct0: bbb")
+        self.assertEqual({c["name"]: c["value"] for c in lines}, {"auth_token": "aaa", "ct0": "bbb"})
 
 
 if __name__ == "__main__":
