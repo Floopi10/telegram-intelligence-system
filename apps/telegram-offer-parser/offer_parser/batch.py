@@ -358,6 +358,18 @@ async def read_telegram(client, pipeline, connection, stats: RunStats) -> None:
             break
         if wanted_dialog(dialog, allowed, skip):
             dialogs.append(dialog)
+    if not include_archived:
+        # archived groups that the two-weekly KOL scan found offers in (offer_parser.kol_scan)
+        from .kol_scan import extra_chats
+
+        extra = set(extra_chats(connection)) - skip
+        if extra:
+            async for dialog in client.iter_dialogs(archived=True, ignore_migrated=True):
+                stats.scanned += 1
+                if since is not None and not dialog.pinned and dialog.date is not None and dialog.date.timestamp() < since:
+                    break
+                if dialog.id in extra:
+                    dialogs.append(dialog)
     for dialog in dialogs:
         top = int(getattr(dialog.dialog, "top_message", 0) or 0)
         title = dialog.name or ""

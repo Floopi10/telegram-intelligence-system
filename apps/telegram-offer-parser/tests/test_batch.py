@@ -47,9 +47,12 @@ class FakeClient:
             date=top.date if top else datetime(2020, 1, 1, tzinfo=timezone.utc),
         )
 
-    async def iter_dialogs(self, **_kwargs):
-        # like Telegram: newest top message first
-        for dialog in sorted((self.dialog(c) for c in self.chats), key=lambda d: d.date, reverse=True):
+    archived: set[int] = set()
+
+    async def iter_dialogs(self, archived=None, **_kwargs):
+        # like Telegram: newest top message first; archived=True gives the archive folder only
+        ids = [c for c in self.chats if (c in self.archived) == bool(archived)]
+        for dialog in sorted((self.dialog(c) for c in ids), key=lambda d: d.date, reverse=True):
             self.scanned += 1
             yield dialog
 
@@ -158,6 +161,28 @@ class BatchReadTest(unittest.TestCase):
         stats = self.run_once(client)
         self.assertEqual((stats.new_chats, stats.messages, stats.kol), (1, 1, 1))
         self.assertEqual(batch.load_cursors(self.storage.connection)[-1004], 8)
+
+    def test_archived_groups_found_by_the_kol_scan_are_read(self):
+        from offer_parser import kol_scan
+
+        client = FakeClient({-1001: [FakeMessage(-1001, 5, "old")], -1009: [FakeMessage(-1009, 3, "old", age_min=1)]})
+        client.archived = {-1009}
+        self.run_once(client)
+        client.chats[-1009].append(FakeMessage(-1009, 4, KOL_ASK))
+        self.assertEqual(self.run_once(client).messages, 0)  # archived and not on the list: not read
+        kol_scan.save_extra_chats(self.storage.connection, {-1009: "archived kol group"})
+        client.chats[-1009].append(FakeMessage(-1009, 5, KOL_ASK + " again with another budget of 500 USDT"))
+        stats = self.run_once(client)
+        self.assertEqual(stats.messages, 3)  # every message of the last minutes, history untouched
+
+    def test_kol_scan_report(self):
+        from offer_parser.kol_scan import build_report
+
+        chats = {-1: {"title": "A", "offers": {"x": "d", "y": "d"}}, -2: {"title": "B", "offers": {"z": "d"}}}
+        text = build_report(chats, read={-1}, archived={-2}, added={-2: "B"}, days=14, checked=50)
+        self.assertIn("групп с офферами 2", text)
+        self.assertIn("Добавлены в чтение (были в архиве): 1", text)
+        self.assertIn("B (архив) — 1", text)
 
     def test_health_report_counts_runs_and_streams(self):
         client = FakeClient({-1001: [FakeMessage(-1001, 5, "old")]})
