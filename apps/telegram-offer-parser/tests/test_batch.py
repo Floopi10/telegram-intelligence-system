@@ -199,6 +199,22 @@ class BatchReadTest(unittest.TestCase):
 
 
 class BatchHelpersTest(unittest.TestCase):
+    def test_alert_on_the_second_failure_in_a_row_only(self):
+        connection = sqlite3.connect(":memory:")
+        batch.ensure_tables(connection)
+
+        def run(ok: bool) -> None:
+            batch.record_run(connection, datetime.now(timezone.utc), 1.0,
+                             batch.RunStats(error="" if ok else "ValueError"))
+
+        self.assertFalse(batch.should_alert(connection))  # no runs yet
+        run(True)
+        self.assertFalse(batch.should_alert(connection))  # the previous run was fine
+        run(False)
+        self.assertTrue(batch.should_alert(connection))   # one failure behind: this one is the second
+        run(False)
+        self.assertFalse(batch.should_alert(connection))  # already alerted
+
     def test_due(self):
         connection = sqlite3.connect(":memory:")
         batch.ensure_tables(connection)

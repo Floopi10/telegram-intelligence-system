@@ -199,6 +199,20 @@ def last_run_ok(connection: sqlite3.Connection) -> bool:
     return row is None or bool(row[0])
 
 
+def should_alert(connection: sqlite3.Connection) -> bool:
+    """Alert on the second failed run in a row: one failure is usually Telegram not answering
+    for a moment ("Request was unsuccessful 6 time(s)"), and the next run five minutes later is fine."""
+    rows = [bool(row[0]) for row in connection.execute("SELECT ok FROM batch_runs ORDER BY id DESC LIMIT 2")]
+    return len(rows) >= 1 and not rows[0] and (len(rows) == 1 or rows[1])
+
+
+def bot_messages_sent(connection: sqlite3.Connection) -> int:
+    return int(connection.execute(
+        """SELECT COUNT(*) FROM outbox WHERE status = 'sent' AND target LIKE 'bot:%'
+           AND created_at >= datetime('now', '-1 day')"""
+    ).fetchone()[0])
+
+
 # ---------------------------------------------------------------- health report
 
 
@@ -234,7 +248,9 @@ def build_health_report(connection: sqlite3.Connection, *, firsay_enabled: bool,
                         f"чатов читается {chats}, новых сообщений за сутки {messages}"))
 
     def count(stream: str, reason: str | None = None, x_only: bool | None = None) -> int:
-        sql = "SELECT COUNT(*) FROM audit_decisions WHERE stream = ? AND created_at >= datetime('now', '-1 day')"
+        # new items only: the same post seen again (X search repeats, reposts) is a "duplicate"
+        sql = """SELECT COUNT(*) FROM audit_decisions WHERE stream = ? AND decision = 'accepted'
+                 AND created_at >= datetime('now', '-1 day')"""
         args: list[object] = [stream]
         if reason:
             sql += " AND reason = ?"
@@ -252,7 +268,8 @@ def build_health_report(connection: sqlite3.Connection, *, firsay_enabled: bool,
     if gigs_enabled:
         checks.append(Check(OK, "Вакансии reply guy / гострайтер",
                             f"Telegram {count(GIG_STREAM, x_only=False)}, X {count(GIG_STREAM, x_only=True)}, "
-                            f"отправлено {count(GIG_STREAM, 'notified')}"))
+                            f"отправлено {count(GIG_STREAM, 'notified')} "
+                            f"(сообщений боту {bot_messages_sent(connection)})"))
     else:
         checks.append(Check(WARN, "Вакансии reply guy / гострайтер", "выключены: нет GIG_NOTIFY_TARGET"))
     if x_enabled:
@@ -568,7 +585,7 @@ async def run(with_x: bool) -> RunStats:
     started = datetime.now(timezone.utc)
     clock = time.monotonic()
     client = None
-    was_ok = last_run_ok(connection)
+    alert = should_alert(connection)
     try:
         client = make_client(settings)
         await client.connect()
@@ -608,8 +625,8 @@ async def run(with_x: bool) -> RunStats:
     except Exception as exc:
         stats.error = type(exc).__name__
         LOGGER.error("Запуск упал:\n%s", traceback.format_exc())
-        if was_ok:
-            text = f"⚠️ Парсер офферов на GitHub упал: {type(exc).__name__}: {str(exc)[:200]}"
+        if alert:
+            text = f"⚠️ Парсер офферов на GitHub упал второй раз подряд: {type(exc).__name__}: {str(exc)[:200]}"
             sent = False
             if client is not None and client.is_connected():
                 try:
