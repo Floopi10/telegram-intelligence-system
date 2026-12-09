@@ -6,7 +6,8 @@ the workflow every few minutes; each run:
 1. reads the account's groups and channels and, for every chat with a newer top message than
    the saved cursor, fetches only the new messages (``min_id``), oldest first;
 2. sends them through the same KOL-offer and writer-gig filters the old ``monitor`` used;
-3. pulls the Firsay feed when it is due (FIRSAY_FEED_INTERVAL_MIN, default 60);
+3. pulls the Firsay feed when it is due (FIRSAY_FEED_INTERVAL_MIN, default 60) and posts its own
+   new offers from public groups to Firsay's ask feed (firsay_asks, FIRSAY_ASKS_PUSH=0 turns it off);
 4. searches X for writer gigs when it is due and Playwright is installed (``--x``);
 5. queues the daily health report after HEALTH_REPORT_HOUR_MSK;
 6. drains the outbox (Saved Messages through the account, the friend's bot through the Bot API).
@@ -48,6 +49,7 @@ READ_KEY = "read_at"
 # by more than this, so a run asks Telegram for one page of dialogs instead of all of them.
 READ_OVERLAP_S = 600
 FIRSAY_KEY = "firsay_at"
+FIRSAY_ASKS_KEY = "firsay_asks_at"
 
 
 def _int_env(name: str, default: int) -> int:
@@ -471,6 +473,21 @@ async def pull_firsay(pipeline, connection, data_dir: Path, stats: RunStats) -> 
     return True
 
 
+def push_firsay_asks(connection, data_dir: Path, stats: RunStats) -> None:
+    """Own offers from public groups to Firsay's ask feed, once an hour; never fails the run."""
+    from .firsay_asks import AsksConfig, push_once
+
+    config = AsksConfig.from_env(data_dir)
+    if config is None or not due(connection, FIRSAY_ASKS_KEY, config.interval_s // 60):
+        return
+    try:
+        stats.notes.append(push_once(connection, config).line())
+    except Exception as exc:  # the unsent rows stay behind the cursor for the next hour
+        LOGGER.warning("Firsay не принял офферы: %s", type(exc).__name__)
+        stats.notes.append(f"asks_error={type(exc).__name__}")
+    kv_set(connection, FIRSAY_ASKS_KEY, str(time.time()))
+
+
 def x_search_wanted() -> bool:
     from .x_gig_search import enabled
 
@@ -594,6 +611,7 @@ async def run(with_x: bool) -> RunStats:
         pipeline = build_pipeline(settings, storage)
         await read_telegram(client, pipeline, connection, stats)
         firsay_enabled = await pull_firsay(pipeline, connection, data_dir, stats)
+        push_firsay_asks(connection, data_dir, stats)
         if with_x and x_search_due(connection):
             await search_x(pipeline, connection, stats)
         update_radar(connection, stats)

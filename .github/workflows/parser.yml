@@ -41,6 +41,8 @@ jobs:
       GIG_NOTIFY_TARGET: ${{ secrets.GIG_NOTIFY_TARGET }}
       ALERT_BOT_TARGET: ${{ secrets.ALERT_BOT_TARGET }}
       FIRSAY_FEED_TOKEN: ${{ secrets.FIRSAY_FEED_TOKEN }}
+      # own offers from public groups -> Firsay's ask feed, once an hour (variable FIRSAY_ASKS_PUSH=0: off)
+      FIRSAY_ASKS_PUSH: ${{ vars.FIRSAY_ASKS_PUSH || '1' }}
       X_COOKIES: ${{ secrets.X_COOKIES }}
       GIG_X_SEARCH: ${{ vars.GIG_X_SEARCH || '1' }}
       GIG_X_INTERVAL_MIN: ${{ vars.GIG_X_INTERVAL_MIN || '180' }}
