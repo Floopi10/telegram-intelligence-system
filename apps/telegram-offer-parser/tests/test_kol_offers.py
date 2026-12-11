@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib.util
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -27,6 +27,8 @@ OFFERS = [
 ]
 
 NOT_OFFERS = [
+    "We are looking for X Kols | USDT Payment\n\nJoin and invite your friends ➤➤  https://t.me/+ZQsz5-BG3iZjNmI1",
+    "Looking for KOLs for paid posts, join here https://t.me/+AbCdEf12345",
     "Block, Inc. is hiring a remote Enterprise Account Executive. Block is looking for an Enterprise "
     "Account Executive to own strategic enterprise accounts and generate pipeline while leading complex "
     "multi-stakeholder deals and closing high-value Square deals in Australia. "
@@ -161,9 +163,16 @@ class PipelineTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.outbox(), [])
         self.assertEqual(self.storage.connection.execute("SELECT COUNT(*) FROM offers").fetchone()[0], 0)
 
+    async def test_an_old_ask_from_a_feed_is_not_sent(self):
+        item = {"url": "https://t.me/kolhub/79", "text": OFFERS[4], "source": {"title": "KOL Hub"},
+                "publishedAt": "2025-02-18T05:03:00Z", "sender": "boss"}
+        event, title = to_event(item)
+        await handle_item(self.pipeline, event, title, 10)
+        self.assertEqual(self.outbox(), [])
+
     async def test_firsay_feed_takes_only_kol_offers(self):
         item = {"url": "https://t.me/kolhub/77", "text": OFFERS[4], "source": {"title": "KOL Hub"},
-                "publishedAt": "2026-11-16T10:00:00Z", "sender": "boss"}
+                "publishedAt": (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(), "sender": "boss"}
         event, title = to_event(item)
         await handle_item(self.pipeline, event, title, 10)
         spam, spam_title = to_event({**item, "url": "https://t.me/kolhub/78", "text": NOT_OFFERS[0]})
