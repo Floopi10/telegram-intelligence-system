@@ -94,6 +94,7 @@ NOT_A_GIG = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"\bscam(?:mer|mers)?\b|\bскам\b|\bкидал",
 ))
 
+
 NEGATED_RU = re.compile(r"\bне\s+(?:нужн|ищ|требу)", re.IGNORECASE)
 MAX_UNPAID_CHARS = 900  # real asks are short; long texts are guides and digests
 PER_UNIT_PAY_RE = re.compile(
@@ -116,7 +117,7 @@ PAY_RE = re.compile(
     r"(?:\s*(?:per|/|for each|each|за)\s*(?:kol|post|tweet|creator|week|month|пост|неделю|месяц))?",
     re.IGNORECASE,
 )
-CONTACT_RE = re.compile(r"(?:@[A-Za-z0-9_]{4,32}|https?://t\.me/[A-Za-z0-9_+/]{3,64}|https?://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15})")
+CONTACT_RE = re.compile(r"(?:@[A-Za-z0-9_]{4,32}|https?://t\.me/[A-Za-z0-9_+/-]{3,64}|https?://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15})")
 DM_RE = re.compile(r"\b(?:dm|dms|pm|hmu|inbox)\b|в лс|в личку|в личные", re.IGNORECASE)
 
 

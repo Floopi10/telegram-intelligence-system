@@ -8,13 +8,20 @@ from __future__ import annotations
 
 import logging
 import os
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 
 from .kol_offers import detect, format_offer
 from .storage import OfferRecord
 
 LOGGER = logging.getLogger(__name__)
 STREAM = "kol_offer"
+
+
+def max_age_days() -> int:
+    try:
+        return max(1, int(os.getenv("KOL_MAX_AGE_DAYS", "7")))
+    except ValueError:
+        return 7
 
 
 def notify_limit() -> int:
@@ -43,6 +50,9 @@ async def process_kol(pipeline, event, text: str, title: str) -> bool:
     """Return True when the message is a KOL offer (sent or already known)."""
     offer = detect(text)
     if not offer.is_offer:
+        return False
+    # Feeds (Firsay) and search return old posts: an ask from last year is not a gig any more.
+    if datetime.now(timezone.utc) - event.date.astimezone(timezone.utc) > timedelta(days=max_age_days()):
         return False
     storage = pipeline.knowledge_storage or pipeline.storage
     chat = await event.get_chat()
