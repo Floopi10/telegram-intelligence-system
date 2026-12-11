@@ -93,7 +93,7 @@ NOT_A_GIG = tuple(re.compile(p, re.IGNORECASE) for p in (
     r"\bgiveaway\b|\bраздача\b|\bрозыгрыш\b",
     r"\bscam(?:mer|mers)?\b|\bскам\b|\bкидал",
 ))
-INVITE_LINK_RE = re.compile(r"https?://t\.me/(?:\+|joinchat/)", re.IGNORECASE)
+
 
 NEGATED_RU = re.compile(r"\bне\s+(?:нужн|ищ|требу)", re.IGNORECASE)
 MAX_UNPAID_CHARS = 900  # real asks are short; long texts are guides and digests
@@ -157,10 +157,6 @@ def detect(text: str) -> KolOffer:
     if not talent:
         return KolOffer(False, "no_talent")
     dm = bool(DM_RE.search(clean))
-    if INVITE_LINK_RE.search(clean) and not dm and not pay and not re.search(r"@[A-Za-z0-9_]{4,32}", clean):
-        # The only way in is a group invite with no rate and no person to write to: a funnel
-        # into a promo group, not a buyer.
-        return KolOffer(False, "invite_only")
     support = sum(bool(p.search(clean)) for p in SUPPORT)
     score = 2 * len(demand) + 2 * talent + 2 * bool(pay) + dm + support
     if score < 5:

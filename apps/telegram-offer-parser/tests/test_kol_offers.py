@@ -27,8 +27,6 @@ OFFERS = [
 ]
 
 NOT_OFFERS = [
-    "We are looking for X Kols | USDT Payment\n\nJoin and invite your friends ➤➤  https://t.me/+ZQsz5-BG3iZjNmI1",
-    "Looking for KOLs for paid posts, join here https://t.me/+AbCdEf12345",
     "Block, Inc. is hiring a remote Enterprise Account Executive. Block is looking for an Enterprise "
     "Account Executive to own strategic enterprise accounts and generate pipeline while leading complex "
     "multi-stakeholder deals and closing high-value Square deals in Australia. "
@@ -162,6 +160,12 @@ class PipelineTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await process_kol(self.pipeline, self.event(8096), text, "Web 3 Bd's & Founders"))
         self.assertEqual(self.outbox(), [])
         self.assertEqual(self.storage.connection.execute("SELECT COUNT(*) FROM offers").fetchone()[0], 0)
+
+    def test_an_ask_with_a_group_invite_link_is_an_offer(self):
+        # the owner's call (2026-12-11): an invite link is a normal way to answer such an ask
+        offer = detect("We are looking for X Kols | USDT Payment\n\nJoin and invite your friends ➤➤  https://t.me/+ZQsz5-BG3iZjNmI1")
+        self.assertTrue(offer.is_offer)
+        self.assertEqual(offer.contacts, ("https://t.me/+ZQsz5-BG3iZjNmI1",))
 
     async def test_an_old_ask_from_a_feed_is_not_sent(self):
         item = {"url": "https://t.me/kolhub/79", "text": OFFERS[4], "source": {"title": "KOL Hub"},
