@@ -483,8 +483,11 @@ def push_firsay_asks(connection, data_dir: Path, stats: RunStats) -> None:
     try:
         stats.notes.append(push_once(connection, config).line())
     except Exception as exc:  # the unsent rows stay behind the cursor for the next hour
-        LOGGER.warning("Firsay не принял офферы: %s", type(exc).__name__)
-        stats.notes.append(f"asks_error={type(exc).__name__}")
+        # the HTTP status tells a missing route (404) from a rejected token (401/403)
+        code = getattr(exc, "code", None)
+        reason = f"HTTP{code}" if isinstance(code, int) else type(exc).__name__
+        LOGGER.warning("Firsay не принял офферы: %s", reason)
+        stats.notes.append(f"asks_error={reason}")
     kv_set(connection, FIRSAY_ASKS_KEY, str(time.time()))
 
 
