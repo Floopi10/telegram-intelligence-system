@@ -120,6 +120,45 @@ class BatchReadTest(unittest.TestCase):
         self.run_once(client)
         self.assertEqual(client.history_calls, [])
 
+    def patient_run(self, client, failures: list[Exception], authorized: bool = True):
+        """One run where the first GetDialogs calls fail with the given errors; returns (stats, waits)."""
+        waits: list[float] = []
+        real = client.iter_dialogs
+
+        async def iter_dialogs(**kwargs):
+            if failures:
+                raise failures.pop(0)
+            async for dialog in real(**kwargs):
+                yield dialog
+
+        async def yes():
+            return authorized
+
+        async def sleep(seconds):
+            waits.append(seconds)
+
+        client.iter_dialogs, client.is_connected, client.is_user_authorized = iter_dialogs, lambda: True, yes
+        stats = batch.RunStats()
+        with patch.object(batch.asyncio, "sleep", sleep):
+            asyncio.run(batch.read_telegram_patiently(client, self.pipeline, self.storage.connection, stats))
+        return stats, waits
+
+    def test_a_short_telegram_outage_is_waited_out(self):
+        outage = [ValueError("Request was unsuccessful 6 time(s)"), ConnectionError("lost")]
+        stats, waits = self.patient_run(FakeClient({-1001: [FakeMessage(-1001, 5, KOL_ASK)]}), outage)
+        self.assertEqual((stats.chats, waits), (1, [20, 40]))
+        self.assertIn("telegram_retry=ValueError", stats.notes)
+
+    def test_a_long_outage_and_other_errors_still_fail_the_run(self):
+        client = FakeClient({-1001: [FakeMessage(-1001, 5, KOL_ASK)]})
+        with self.assertRaises(ValueError):
+            self.patient_run(client, [ValueError("Request was unsuccessful 6 time(s)")] * 9)
+        other = [ValueError("our own bug")]
+        with self.assertRaises(ValueError):
+            self.patient_run(FakeClient({-1001: []}), other)
+        with self.assertRaisesRegex(RuntimeError, "сессия"):
+            self.patient_run(FakeClient({-1001: []}), [], authorized=False)
+
     def test_a_kol_offer_that_is_also_a_gig_reaches_the_friend_too(self):
         both = "Looking for a ghostwriter for my X account. 3 threads a week, $400/month. DM me"
         client = FakeClient({-1001: [FakeMessage(-1001, 5, "old")]})
