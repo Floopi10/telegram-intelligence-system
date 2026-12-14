@@ -446,6 +446,36 @@ async def read_telegram(client, pipeline, connection, stats: RunStats) -> None:
         stats.notes.append("bootstrap")
 
 
+TELEGRAM_RETRY_DELAYS_S = (20, 40, 60)
+
+
+def telegram_outage(exc: Exception) -> bool:
+    """Telegram's own short failures (e.g. around 00:00 UTC), not ours. After request_retries "internal
+    error" answers Telethon gives up with a plain ValueError. raise_last_call_error would name the real
+    error, but then is_user_authorized() takes an outage for a dead session."""
+    if isinstance(exc, ValueError):
+        return str(exc).startswith("Request was unsuccessful")
+    return isinstance(exc, (ConnectionError, asyncio.TimeoutError))
+
+
+async def read_telegram_patiently(client, pipeline, connection, stats: RunStats) -> None:
+    """Check the login and read the chats, waiting out a short Telegram outage. Safe to repeat: every
+    chat read before the failure has its cursor saved."""
+    for delay in (*TELEGRAM_RETRY_DELAYS_S, None):
+        try:
+            if not client.is_connected():
+                await client.connect()
+            if not await client.is_user_authorized():
+                raise RuntimeError("сессия Telegram недействительна: запусти deploy/gh_login.py заново")
+            return await read_telegram(client, pipeline, connection, stats)
+        except Exception as exc:
+            if delay is None or not telegram_outage(exc):
+                raise
+            LOGGER.warning("Telegram временно не отвечает (%s), повтор через %s с", type(exc).__name__, delay)
+            stats.notes.append(f"telegram_retry={type(exc).__name__}")
+            await asyncio.sleep(delay)
+
+
 def _decisions(connection, streams: tuple[str, str]) -> tuple[int, int]:
     def one(stream: str) -> int:
         return int(connection.execute(
@@ -605,11 +635,8 @@ async def run(with_x: bool) -> RunStats:
     alert = should_alert(connection)
     try:
         client = make_client(settings)
-        await client.connect()
-        if not await client.is_user_authorized():
-            raise RuntimeError("сессия Telegram недействительна: запусти deploy/gh_login.py заново")
         pipeline = build_pipeline(settings, storage)
-        await read_telegram(client, pipeline, connection, stats)
+        await read_telegram_patiently(client, pipeline, connection, stats)
         firsay_enabled = await pull_firsay(pipeline, connection, data_dir, stats)
         push_firsay_asks(connection, data_dir, stats)
         if with_x and x_search_due(connection):
