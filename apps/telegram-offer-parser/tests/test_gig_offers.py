@@ -252,5 +252,30 @@ class XSearchPageTest(unittest.TestCase):
             x_search.search_page(FakePage([[]]), "  ")
 
 
+class XPageReportTest(unittest.TestCase):
+    def test_the_report_names_markers_never_page_text(self):
+        from offer_parser.x_browser import page_report
+
+        class Page:
+            url = "https://x.com/search?q=secret+query"
+
+            def evaluate(self, _script, args):
+                markers, phrases = args
+                return {"markers": [m for m in markers if m == "error-detail"], "phrases": ["something went wrong"],
+                        "articles": 0, "chars": 120}
+
+        class Context:
+            def cookies(self, _url):
+                return [{"name": "ct0", "value": "SECRET"}, {"name": "guest_id", "value": "x"}]
+
+        text = page_report(Page(), Context(), ["SearchTimeline:403"])
+        self.assertIn("page=/search", text)
+        self.assertIn("error-detail", text)
+        self.assertIn("cookies=['ct0']", text)
+        self.assertIn("SearchTimeline:403", text)
+        self.assertNotIn("SECRET", text)
+        self.assertNotIn("secret", text)
+
+
 if __name__ == "__main__":
     unittest.main()

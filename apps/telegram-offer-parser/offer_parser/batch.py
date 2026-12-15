@@ -537,7 +537,7 @@ async def search_x(pipeline, connection, stats: RunStats) -> None:
         seen, found = await x_browser.search_round(pipeline)
         stats.x_posts, stats.x_gigs = seen, found
     except Exception as exc:
-        stats.x_error = f"{type(exc).__name__}: {str(exc)[:160]}"
+        stats.x_error = f"{type(exc).__name__}: {str(exc)[:600]}"
         LOGGER.warning("Поиск в X не удался: %s", stats.x_error)
         # retry in 30 minutes instead of the full interval (new cookies, a passing X hiccup)
         every = max(30, _int_env("GIG_X_INTERVAL_MIN", 180))
