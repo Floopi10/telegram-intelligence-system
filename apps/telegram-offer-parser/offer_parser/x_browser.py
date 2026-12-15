@@ -72,6 +72,39 @@ def parse_cookies(raw: str) -> list[dict]:
     ]
 
 
+MARKERS = ("primaryColumn", "emptyState", "error-detail", "loginButton", "signupButton", "SearchBox_Search_Input",
+           "AppTabBar_Home_Link", "sheetDialog", "confirmationSheetDialog")
+PHRASES = ("something went wrong", "try reloading", "rate limit", "suspended", "locked", "unusual activity",
+           "verify", "sign in", "log in", "javascript is not available", "browser is no longer supported",
+           "no results")
+
+
+def page_report(page, context, api: list[str]) -> str:
+    """What X shows instead of results. Public Actions log: only fixed markers and phrases, never page text
+    or the account name."""
+    try:
+        seen = page.evaluate(
+            """([markers, phrases]) => {
+                const body = (document.body ? document.body.innerText : "").toLowerCase();
+                return {
+                    markers: markers.filter((m) => document.querySelector(`[data-testid="${m}"]`)),
+                    phrases: phrases.filter((p) => body.includes(p)),
+                    articles: document.querySelectorAll('article').length,
+                    chars: body.length,
+                };
+            }""",
+            [list(MARKERS), list(PHRASES)],
+        )
+    except Exception as exc:
+        seen = {"evaluate": type(exc).__name__}
+    try:
+        names = sorted({c["name"] for c in context.cookies("https://x.com")} & {"auth_token", "ct0", "twid"})
+    except Exception:
+        names = ["?"]
+    path = page.url.split("?")[0].replace("https://x.com", "")
+    return f"page={path} seen={seen} cookies={names} api={api[-6:]}"
+
+
 def collect(queries: tuple[str, ...], cookies: list[dict], *, pause_s: float, limit: int = 30) -> list[dict]:
     """Posts of every query (sync Playwright; run it in a thread). Raises x_search.LoginRequired."""
     if str(COLLECTOR_DIR) not in sys.path:
@@ -99,10 +132,24 @@ def collect(queries: tuple[str, ...], cookies: list[dict], *, pause_s: float, li
                     route.continue_()
 
             page.route("**/*", guard)
+            api: list[str] = []  # X's own API answers: "SearchTimeline:200"
+
+            def note(response):
+                if "/i/api/" in response.url:
+                    name = response.url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+                    if "SearchTimeline" in name or response.status >= 400:
+                        api.append(f"{name}:{response.status}")
+
+            page.on("response", note)
             for index, query in enumerate(queries):
                 if index:
                     time.sleep(pause_s)
-                result = x_search.search_page(page, query, limit=limit)
+                try:
+                    result = x_search.search_page(page, query, limit=limit)
+                except x_search.LoginRequired:
+                    raise
+                except Exception as exc:
+                    raise RuntimeError(f"{type(exc).__name__}; {page_report(page, context, api)}") from exc
                 posts.extend(result["posts"])
         finally:
             browser.close()
