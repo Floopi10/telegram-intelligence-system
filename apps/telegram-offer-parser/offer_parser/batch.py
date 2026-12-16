@@ -44,6 +44,7 @@ from zoneinfo import ZoneInfo
 LOGGER = logging.getLogger("offer_parser.batch")
 MSK = ZoneInfo("Europe/Moscow")
 X_SEARCH_KEY = "x_search_at"
+X_FAILS_KEY = "x_search_fails"
 READ_KEY = "read_at"
 # Dialogs come newest first: stop at the first one whose last message predates the previous read
 # by more than this, so a run asks Telegram for one page of dialogs instead of all of them.
@@ -539,11 +540,23 @@ async def search_x(pipeline, connection, stats: RunStats) -> None:
     except Exception as exc:
         stats.x_error = f"{type(exc).__name__}: {str(exc)[:600]}"
         LOGGER.warning("Поиск в X не удался: %s", stats.x_error)
-        # retry in 30 minutes instead of the full interval (new cookies, a passing X hiccup)
         every = max(30, _int_env("GIG_X_INTERVAL_MIN", 180))
-        kv_set(connection, X_SEARCH_KEY, str(time.time() - (every - 30) * 60))
+        fails = int(kv_get(connection, X_FAILS_KEY) or 0) + 1
+        kv_set(connection, X_FAILS_KEY, str(fails))
+        wait = x_retry_minutes(fails, every)
+        stats.notes.append(f"x_retry_in={wait}m")
+        kv_set(connection, X_SEARCH_KEY, str(time.time() - (every - wait) * 60))
         return
+    kv_set(connection, X_FAILS_KEY, "0")
     kv_set(connection, X_SEARCH_KEY, str(time.time()))
+
+
+def x_retry_minutes(fails: int, every: int) -> int:
+    """After a failed X search: one quick retry in 30 min (new cookies, a passing hiccup), then the normal
+    interval, doubling up to a day. Hammering X when it already refuses the bot gets accounts banned."""
+    if fails <= 1:
+        return min(30, every)
+    return min(every * 2 ** (fails - 2), 24 * 60)
 
 
 def update_radar(connection, stats: RunStats) -> None:

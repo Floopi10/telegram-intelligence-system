@@ -281,5 +281,16 @@ class BatchHelpersTest(unittest.TestCase):
         self.assertEqual({c["name"]: c["value"] for c in lines}, {"auth_token": "aaa", "ct0": "bbb"})
 
 
+class XRetryTest(unittest.TestCase):
+    def test_retries_slow_down_after_the_first(self):
+        self.assertEqual([batch.x_retry_minutes(n, 180) for n in range(1, 7)], [30, 180, 360, 720, 1440, 1440])
+
+    def test_the_user_agent_names_the_real_chrome(self):
+        from offer_parser.x_browser import user_agent
+
+        self.assertIn("Chrome/140.0.0.0", user_agent("140.0.7339.16"))
+        self.assertIn("Linux", user_agent("140.0.7339.16"))
+
+
 if __name__ == "__main__":
     unittest.main()

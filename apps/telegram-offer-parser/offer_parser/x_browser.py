@@ -26,10 +26,13 @@ BLOCKED = (
     "CreateFriendship", "DestroyFriendship", "SendMessage", "/logout",
 )
 NEEDED = ("auth_token", "ct0")
-USER_AGENT = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-    "Chrome/131.0.0.0 Safari/537.36"
-)
+
+
+def user_agent(version: str) -> str:
+    """A normal Chrome on Linux with the real major version: an old fixed Chrome/131 on a newer browser,
+    or a Windows UA on a Linux runner, is an easy bot sign."""
+    major = (version or "").split(".")[0] or "140"
+    return f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
 
 
 def parse_cookies(raw: str) -> list[dict]:
@@ -114,12 +117,15 @@ def collect(queries: tuple[str, ...], cookies: list[dict], *, pause_s: float, li
 
     posts: list[dict] = []
     with sync_playwright() as playwright:
+        # channel="chromium": the full browser in the new headless mode, not the stripped headless shell
         browser = playwright.chromium.launch(
-            headless=True, args=["--disable-gpu", "--disable-dev-shm-usage", "--no-first-run"],
+            channel="chromium", headless=True,
+            args=["--disable-gpu", "--disable-dev-shm-usage", "--no-first-run",
+                  "--disable-blink-features=AutomationControlled"],
         )
         try:
             context = browser.new_context(
-                user_agent=USER_AGENT, locale="en-US", viewport={"width": 1280, "height": 2000},
+                user_agent=user_agent(browser.version), locale="en-US", viewport={"width": 1280, "height": 2000},
             )
             context.add_cookies(cookies)
             page = context.new_page()

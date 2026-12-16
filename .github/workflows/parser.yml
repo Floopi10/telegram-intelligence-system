@@ -90,9 +90,14 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-1.55
 
+      # A broken apt mirror on the runner (e.g. packages.microsoft.com answering 403) must not cost the
+      # Telegram part of the run: the X search then waits for the next run (it is retried in 30 min).
       - name: Install Chromium
+        id: chromium
         if: steps.x.outputs.due == '1'
+        continue-on-error: true
         run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           pip install -q playwright==1.55.0
           python -m playwright install --with-deps chromium > /dev/null
 
@@ -101,7 +106,7 @@ jobs:
         run: |
           if [ "${{ inputs.kol_scan }}" = "true" ]; then
             python -m offer_parser.kol_scan
-          elif [ "${{ steps.x.outputs.due }}" = "1" ]; then
+          elif [ "${{ steps.x.outputs.due }}" = "1" ] && [ "${{ steps.chromium.outcome }}" = "success" ]; then
             python -m offer_parser.batch --x
           else
             python -m offer_parser.batch
