@@ -93,6 +93,9 @@ def page_report(page, context, api: list[str]) -> str:
                     markers: markers.filter((m) => document.querySelector(`[data-testid="${m}"]`)),
                     phrases: phrases.filter((p) => body.includes(p)),
                     articles: document.querySelectorAll('article').length,
+                    tweets: document.querySelectorAll('article[data-testid="tweet"]').length,
+                    linked: document.querySelectorAll('article a[href*="/status/"]').length,
+                    lang: document.querySelectorAll('article div[lang]').length,
                     chars: body.length,
                 };
             }""",
@@ -141,7 +144,7 @@ def collect(queries: tuple[str, ...], cookies: list[dict], *, pause_s: float, li
             api: list[str] = []  # X's own API answers: "SearchTimeline:200"
 
             def note(response):
-                if "/i/api/" in response.url:
+                if "/i/api/" in response.url or "/graphql/" in response.url:
                     name = response.url.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
                     if "SearchTimeline" in name or response.status >= 400:
                         api.append(f"{name}:{response.status}")

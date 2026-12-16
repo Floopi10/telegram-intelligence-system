@@ -19,14 +19,20 @@ class LoginRequired(RuntimeError):
     """X sent the profile to a login page or to its access check."""
 
 
+# A post is any <article> with a link to a status: X does not always mark posts with data-testid
+# (Dec 2026: the search page showed 13 articles and no data-testid="tweet").
+POST_SELECTOR = 'article[data-testid="tweet"], article:has(a[href*="/status/"] time), [data-testid="emptyState"]'
+
+
 def read_articles(page) -> list[dict[str, object]]:
     """Posts rendered right now. One DOM round trip: the timeline re-renders while scrolling."""
     return page.evaluate(
-        """() => [...document.querySelectorAll('article[data-testid="tweet"]')].map((article) => {
+        """() => [...document.querySelectorAll('article')].map((article) => {
             const time = article.querySelector('a[href*="/status/"] time');
-            const text = article.querySelector('[data-testid="tweetText"]');
+            const link = time ? time.closest('a') : article.querySelector('a[href*="/status/"]');
+            const text = article.querySelector('[data-testid="tweetText"]') || article.querySelector('div[lang]');
             return {
-                href: time ? time.closest('a').getAttribute('href') : '',
+                href: link ? link.getAttribute('href') : '',
                 published_at: time ? time.getAttribute('datetime') : null,
                 text: text ? text.innerText : '',
             };
@@ -57,7 +63,7 @@ def search_page(page, query: str, *, limit: int = 30, scrolls: int = 4) -> dict[
               wait_until="domcontentloaded", timeout=60_000)
     posts: dict[str, dict[str, object]] = {}
     try:
-        page.locator('article[data-testid="tweet"], [data-testid="emptyState"]').first.wait_for(timeout=45_000)
+        page.locator(POST_SELECTOR).first.wait_for(timeout=45_000)
     except Exception:
         if "/login" in page.url or "/account/access" in page.url or "/i/flow" in page.url:
             raise LoginRequired("X profile needs login or an access check") from None
