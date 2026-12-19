@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { classify, formatLine, relativeTarget, msk } from "../src/capture.js";
-import { validateInitData, cleanItem } from "../src/lib.js";
+import { validateInitData, cleanItem, inHomeTopic } from "../src/lib.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const botDir = path.resolve(here, "../../../apps/obsidian-bot");
@@ -75,4 +75,14 @@ test("cleanItem bounds items", () => {
   assert.equal(item.url, null);
   assert.equal(item.score, 99);
   assert.deepEqual(item.metrics, { views: 12 });
+});
+
+test("group messages are taken only from the configured topic", () => {
+  const env = { GROUP_CHAT_ID: "-100123", GROUP_THREAD_ID: "7" };
+  const msg = (chat, thread) => ({ chat: { id: chat, type: "supergroup" }, is_topic_message: thread != null, message_thread_id: thread });
+  assert.equal(inHomeTopic(msg(-100123, 7), env), true);
+  assert.equal(inHomeTopic(msg(-100123, 8), env), false);
+  assert.equal(inHomeTopic(msg(-100123, null), env), false);
+  assert.equal(inHomeTopic(msg(-100999, 7), env), false);
+  assert.equal(inHomeTopic(msg(-100123, 7), {}), false);
 });

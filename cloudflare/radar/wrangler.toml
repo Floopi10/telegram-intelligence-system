@@ -6,6 +6,11 @@ workers_dev = true
 
 rules = [{ type = "Text", globs = ["**/*.html"], fallthrough = true }]
 
+# Forum group + topic where the bot also takes notes (besides the private chat). Not secrets.
+[vars]
+GROUP_CHAT_ID = "-1003612600444"
+GROUP_THREAD_ID = "1562"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "radar"
