@@ -235,6 +235,8 @@ class BatchReadTest(unittest.TestCase):
         self.assertIn("Здоровье парсера", text)
         self.assertIn("найдено 1, в Избранное 1", text)
         self.assertIn("1 за сутки, упало 0", text)
+        self.assertNotIn("Поиск в X", text)  # switched off on purpose: no line, no warning
+        self.assertIn("всё работает", text)
 
 
 class BatchHelpersTest(unittest.TestCase):

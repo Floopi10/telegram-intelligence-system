@@ -287,8 +287,7 @@ def build_health_report(connection: sqlite3.Connection, *, firsay_enabled: bool,
             checks.append(Check(BAD, "Поиск в X", f"последний поиск не удался: {row[2][:80]}{hint}"))
         else:
             checks.append(Check(OK, "Поиск в X", f"последний поиск {row[0][11:16]} UTC, постов {row[1]}"))
-    else:
-        checks.append(Check(WARN, "Поиск в X", "выключен: нет GIG_X_SEARCH=1 или куки X_COOKIES"))
+    # switched off on purpose (GIG_X_SEARCH=0: X flagged the account): no daily warning about it
     if firsay_enabled:
         total = connection.execute(
             """SELECT COALESCE(SUM(firsay), 0) FROM batch_runs
