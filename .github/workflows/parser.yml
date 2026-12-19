@@ -115,3 +115,17 @@ jobs:
       - name: Save state
         if: always() && steps.run.outcome != 'skipped'
         run: bash ../../deploy/gh_state.sh push
+
+      # the run broke: tell the owner in the "Ошибки проектов" topic (shared error bot)
+      - name: Alert on failure
+        if: failure()
+        env:
+          ALERT_BOT_TOKEN: ${{ secrets.ALERT_BOT_TOKEN }}
+          ALERT_CHAT_ID: ${{ vars.ALERT_CHAT_ID }}
+          ALERT_THREAD_ID: ${{ vars.ALERT_THREAD_ID }}
+          ALERT_TEXT: "🔴 Парсер Telegram (офферы, вакансии): прогон на GitHub упал (${{ github.workflow }})\n${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+        run: |
+          [ -n "$ALERT_BOT_TOKEN" ] && [ -n "$ALERT_CHAT_ID" ] || exit 0
+          curl -sS -m 20 -o /dev/null "https://api.telegram.org/bot$ALERT_BOT_TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$ALERT_CHAT_ID" --data-urlencode "message_thread_id=$ALERT_THREAD_ID" \
+            --data-urlencode "disable_web_page_preview=true" --data-urlencode "text=$(printf '%b' "$ALERT_TEXT")" || true
