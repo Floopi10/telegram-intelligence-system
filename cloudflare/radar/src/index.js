@@ -15,7 +15,7 @@
 import HTML from "../../../apps/miniapp/index.html";
 import { classify, formatLine, msk, relativeTarget, KINDS } from "./capture.js";
 import * as ui from "./ui.js";
-import { ITEM_ID_RE, KIND_LIMITS, cleanItem, clip, same, validateInitData } from "./lib.js";
+import { ITEM_ID_RE, KIND_LIMITS, cleanItem, clip, inHomeTopic, same, validateInitData } from "./lib.js";
 
 const VERSION = "3.0-cf";
 const DAY = 86_400_000;
@@ -215,6 +215,12 @@ const send = (env, chatId, text, markup) => tg(env, "sendMessage", {
   chat_id: chatId, text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...(markup ? { reply_markup: markup } : {}),
 });
 
+// Answer where the message came from: in a forum group that is its topic.
+const reply = (env, message, text, markup) => tg(env, "sendMessage", {
+  chat_id: message.chat.id, ...(message.is_topic_message ? { message_thread_id: message.message_thread_id } : {}),
+  text, parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...(markup ? { reply_markup: markup } : {}),
+});
+
 const edit = (env, chatId, messageId, text, markup) => tg(env, "editMessageText", {
   chat_id: chatId, message_id: messageId, text, parse_mode: "HTML", link_preview_options: { is_disabled: true },
   reply_markup: markup || { inline_keyboard: [] },
@@ -280,19 +286,20 @@ function origin(message) {
 async function onUpdate(update, env) {
   if (update.callback_query) return onCallback(update.callback_query, env);
   const message = update.message;
-  if (!message || !message.from || message.chat.type !== "private") return;
+  if (!message || !message.from) return;
+  if (message.chat.type !== "private" && !inHomeTopic(message, env)) return;
   const allowed = allowedIds(env);
   if (!allowed.has(String(message.from.id))) {
     if ((message.text || "").startsWith("/start")) {
-      await send(env, message.chat.id, `Этот бот закрытый. Доступа нет.\nТвой Telegram ID: <code>${message.from.id}</code>`);
+      await reply(env, message, `Этот бот закрытый. Доступа нет.\nТвой Telegram ID: <code>${message.from.id}</code>`);
     }
     return;
   }
   const text = message.text || message.caption || "";
   const command = text.startsWith("/") ? text.split(/[\s@]/)[0] : "";
-  if (command === "/start") return send(env, message.chat.id, ui.welcomeText(await notesToday(env)));
-  if (command === "/help") return send(env, message.chat.id, ui.helpText());
-  if (command === "/stats") return send(env, message.chat.id, ui.statsText(await noteStats(env)));
+  if (command === "/start") return reply(env, message, ui.welcomeText(await notesToday(env)));
+  if (command === "/help") return reply(env, message, ui.helpText());
+  if (command === "/stats") return reply(env, message, ui.statsText(await noteStats(env)));
 
   const media = extractMedia(message);
   if (!text && !media) return;
@@ -305,14 +312,14 @@ async function onUpdate(update, env) {
     const payload = { kind: capture.kind, text: capture.text, created: created.iso };
     const job = await env.DB.prepare(`INSERT INTO jobs (type, chat_id, payload, created_at, updated_at) VALUES ('capture', ?, ?, ?, ?) RETURNING id`)
       .bind(message.chat.id, JSON.stringify(payload), now, now).first();
-    const sent = await send(env, message.chat.id, captureText(payload), captureKeyboard(job.id, capture.kind));
+    const sent = await reply(env, message, captureText(payload), captureKeyboard(job.id, capture.kind));
     if (sent.ok) await env.DB.prepare(`UPDATE jobs SET message_id = ? WHERE id = ?`).bind(sent.result.message_id, job.id).run();
     return;
   }
   const payload = { text, media: media ? [media] : [], ...origin(message), forwarded: isForwarded(message) };
   const job = await env.DB.prepare(`INSERT INTO jobs (type, chat_id, payload, created_at, updated_at) VALUES ('note', ?, ?, ?, ?) RETURNING id`)
     .bind(message.chat.id, JSON.stringify(payload), now, now).first();
-  const sent = await send(env, message.chat.id, ui.queuedText(text, payload.media.length));
+  const sent = await reply(env, message, ui.queuedText(text, payload.media.length));
   if (sent.ok) await env.DB.prepare(`UPDATE jobs SET message_id = ? WHERE id = ?`).bind(sent.result.message_id, job.id).run();
 }
 
@@ -328,7 +335,7 @@ async function onAlbumPart(message, text, media, env, now) {
     `INSERT OR IGNORE INTO jobs (type, chat_id, group_id, payload, created_at, updated_at) VALUES ('note', ?, ?, ?, ?, ?)`,
   ).bind(message.chat.id, group, JSON.stringify(payload), now, now).run();
   if (inserted.meta.changes === 1) {
-    const sent = await send(env, message.chat.id, ui.queuedText(text, 0).replace("пустое сообщение", "альбом"));
+    const sent = await reply(env, message, ui.queuedText(text, 0).replace("пустое сообщение", "альбом"));
     if (sent.ok) await env.DB.prepare(`UPDATE jobs SET message_id = ? WHERE group_id = ?`).bind(sent.result.message_id, group).run();
     return;
   }

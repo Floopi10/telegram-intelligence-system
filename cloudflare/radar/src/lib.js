@@ -68,3 +68,10 @@ export function cleanItem(raw) {
   return { item, ts };
 }
 
+// The owner's forum group: the bot works in one topic of it (GROUP_CHAT_ID + GROUP_THREAD_ID)
+// and ignores every other topic and every other group.
+export function inHomeTopic(message, env) {
+  if (!env.GROUP_CHAT_ID || !env.GROUP_THREAD_ID) return false;
+  return String(message.chat.id) === String(env.GROUP_CHAT_ID) && Boolean(message.is_topic_message)
+    && String(message.message_thread_id) === String(env.GROUP_THREAD_ID);
+}
