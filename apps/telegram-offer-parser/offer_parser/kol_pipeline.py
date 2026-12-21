@@ -39,6 +39,11 @@ def notified_today(storage) -> int:
     ).fetchone()[0])
 
 
+def notify_target(settings) -> str:
+    """KOL offers may go to their own place (KOL_NOTIFY_TARGET, e.g. "topic:<chat_id>:<thread_id>")."""
+    return os.getenv("KOL_NOTIFY_TARGET", "").strip() or settings.notify_target
+
+
 def message_url(chat_id: int, username: str | None, message_id: int) -> str | None:
     if username:
         return f"https://t.me/{username}/{message_id}"
@@ -76,7 +81,7 @@ async def process_kol(pipeline, event, text: str, title: str) -> bool:
     if notify:
         storage.enqueue_message(
             dedupe_key=f"kol:{event.chat_id}:{event.id}",
-            target=pipeline.settings.notify_target,
+            target=notify_target(pipeline.settings),
             body=format_offer(offer, text=text, chat_title=title, url=url, author=author),
         )
         LOGGER.info("KOL-оффер отправлен: %s/%s", event.chat_id, event.id)
