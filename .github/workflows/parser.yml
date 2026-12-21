@@ -49,6 +49,7 @@ jobs:
       PARSER_FOLDER_IDS: ${{ vars.PARSER_FOLDER_IDS }}
       PARSER_SKIP_CHATS: ${{ vars.PARSER_SKIP_CHATS }}
       KOL_NOTIFY_LIMIT: ${{ vars.KOL_NOTIFY_LIMIT || '40' }}
+      KOL_NOTIFY_TARGET: ${{ vars.KOL_NOTIFY_TARGET }}
       GIG_NOTIFY_LIMIT: ${{ vars.GIG_NOTIFY_LIMIT || '30' }}
       HEALTH_REPORT_HOUR_MSK: ${{ vars.HEALTH_REPORT_HOUR_MSK || '9' }}
       NOTIFY_TARGET: me

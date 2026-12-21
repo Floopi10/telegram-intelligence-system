@@ -45,8 +45,25 @@ def send_via_bot(chat_id: str, body: str, token: str | None = None) -> None:
         raise RuntimeError(f"Bot API: {payload.get('description', 'error')}")
 
 
+TOPIC_PREFIX = "topic:"
+
+
+def parse_topic(target: str) -> tuple[int, int] | None:
+    """ "topic:<chat_id>:<thread_id>" -> (chat_id, thread_id): one topic of a forum group."""
+    if not target.startswith(TOPIC_PREFIX):
+        return None
+    chat, _, thread = target[len(TOPIC_PREFIX):].strip().rpartition(":")
+    try:
+        return int(chat), int(thread)
+    except ValueError:
+        raise ValueError(f"bad topic target {target!r}: expected topic:<chat_id>:<thread_id>") from None
+
+
 async def send(client, target: str, body: str) -> None:
-    if target.startswith(BOT_PREFIX):
+    topic = parse_topic(target)
+    if topic:
+        await client.send_message(topic[0], body, link_preview=False, reply_to=topic[1])
+    elif target.startswith(BOT_PREFIX):
         await asyncio.to_thread(send_via_bot, target[len(BOT_PREFIX):].strip(), body)
     else:
         await client.send_message(target, body, link_preview=False)
