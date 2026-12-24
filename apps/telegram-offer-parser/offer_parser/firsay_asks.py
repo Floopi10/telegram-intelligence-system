@@ -202,6 +202,18 @@ def pending(
     return items, int(rows[-1][0]) if rows else after_id
 
 
+def closed_since(connection: sqlite3.Connection, days: int) -> list[dict]:
+    """Asks of closed groups of the last days, whatever the cursor says. Firsay skips a number it already has."""
+    columns = ("id", "chat_title", "sender_name", "message_date", "text", "matched_rules", "source_url")
+    rows = connection.execute(
+        f"SELECT {', '.join(columns)} FROM offers WHERE item_kind = 'offer' AND source_url LIKE 'https://t.me/c/%' ORDER BY id DESC LIMIT ?",
+        (SCAN_LIMIT,)).fetchall()
+    now = datetime.now(timezone.utc)
+    records = [dict(zip(columns, row)) for row in rows]
+    fresh = [record for record in records if now - _parse_date(record["message_date"]) <= timedelta(days=days)]
+    return [item for item in (to_closed_item(record, now) for record in fresh) if item is not None]
+
+
 def post_items(config: AsksConfig, items: list[dict]) -> dict:
     request = urllib.request.Request(
         config.url, data=json.dumps({"items": items}, ensure_ascii=False).encode("utf-8"), method="POST",
