@@ -503,30 +503,39 @@ async def pull_firsay(pipeline, connection, data_dir: Path, stats: RunStats) -> 
     return True
 
 
-def push_firsay_asks(connection, data_dir: Path, stats: RunStats, storage=None, target: str = "") -> None:
+def push_firsay_asks(connection, data_dir: Path, stats: RunStats) -> list[str]:
     """Own offers to Firsay's ask feed, once an hour; never fails the run.
 
-    For asks of closed groups the owner gets "#number link": Firsay shows only the number.
+    Returns the numbers of the new asks from closed groups: the owner gets a note on each.
     """
     from .firsay_asks import AsksConfig, push_once
 
     config = AsksConfig.from_env(data_dir)
     if config is None or not due(connection, FIRSAY_ASKS_KEY, config.interval_s // 60):
-        return
+        return []
+    refs: list[str] = []
     try:
         result = push_once(connection, config)
         stats.notes.append(result.line())
-        for start in range(0, len(result.closed_links), 30):
-            lines = result.closed_links[start:start + 30]
-            if storage is not None and target:
-                storage.enqueue_message(
-                    dedupe_key=f"firsay-closed:{lines[0].split()[0]}", target=target,
-                    body="Firsay: просьбы из закрытых групп\n" + "\n".join(lines),
-                )
+        refs = result.closed_refs
     except Exception as exc:  # the unsent rows stay behind the cursor for the next hour
         LOGGER.warning("Firsay не принял офферы: %s", type(exc).__name__)
         stats.notes.append(f"asks_error={type(exc).__name__}")
     kv_set(connection, FIRSAY_ASKS_KEY, str(time.time()))
+    return refs
+
+
+async def note_closed_asks(client, storage, refs: list[str], target: str, stats: RunStats) -> None:
+    """The owner's notes on closed-group asks; never fails the run."""
+    from .closed_cards import earlier_refs, enqueue_cards
+
+    try:
+        queued = await enqueue_cards(client, storage, [*refs, *earlier_refs(storage.connection)], target)
+        if queued:
+            stats.notes.append(f"ask_notes={queued}")
+    except Exception as exc:
+        LOGGER.warning("Карточки просьб не поставлены в очередь: %s", type(exc).__name__)
+        stats.notes.append(f"ask_notes_error={type(exc).__name__}")
 
 
 def x_search_wanted() -> bool:
@@ -661,7 +670,8 @@ async def run(with_x: bool) -> RunStats:
         pipeline = build_pipeline(settings, storage)
         await read_telegram_patiently(client, pipeline, connection, stats)
         firsay_enabled = await pull_firsay(pipeline, connection, data_dir, stats)
-        push_firsay_asks(connection, data_dir, stats, storage, settings.notify_target)
+        closed_refs = push_firsay_asks(connection, data_dir, stats)
+        await note_closed_asks(client, storage, closed_refs, settings.notify_target, stats)
         if with_x and x_search_due(connection):
             await search_x(pipeline, connection, stats)
         update_radar(connection, stats)
