@@ -76,7 +76,7 @@ class RulesTest(unittest.TestCase):
             "text": "Looking for AI KOLs, $300 per post, DM me.", "url": "https://t.me/koldeals/5",
             "publishedAt": "2026-12-09T10:00:00Z",
         })
-        self.assertIsNone(to_item({**row, "text": "Need KOLs, DM"}))
+        self.assertIsNone(to_item({**row, "text": "KOL deals here"}))
         self.assertIsNone(to_item(row, datetime(2027, 1, 20, tzinfo=timezone.utc)))
 
 
@@ -126,7 +126,7 @@ class PushTest(unittest.TestCase):
         self.storage.save(record(4, sender="неизвестно"), "offer")
         self.storage.save(record(5, sender="Alice Smith"), "offer")
         self.storage.save(record(6, title="Firsay · Web3 Jobs"), "offer")
-        self.storage.save(record(7, text="Need KOLs, DM"), "offer")
+        self.storage.save(record(7, text="KOL deals here"), "offer")
         self.storage.save(record(8, date=NOW - timedelta(days=45)), "offer")
         self.storage.save(record(9), "gig")
         self.storage.save(record(10), "knowledge")

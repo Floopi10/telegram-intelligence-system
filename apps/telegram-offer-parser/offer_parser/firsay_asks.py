@@ -7,11 +7,12 @@ table with item_kind "offer" are posted to POST /api/asks.
 
 What is never sent:
 - messages of closed chats, unless FIRSAY_ASKS_CLOSED=1. Then the row goes out as {closed, ref, kind,
-  text, publishedAt}: no link, no group, no sender. Firsay keeps only its own retelling of the facts,
+  text, publishedAt}: no link, no group, no sender, and the text keeps only the words of a fixed list
+  (firsay_scrub): any name, project, @username, link or phone number in it becomes "~". Firsay keeps only its own retelling of the facts,
   and the owner gets "ask #ref -> link" so he can find the original and make the intro;
 - rows without the sender's Telegram username (Firsay needs somebody to write to);
 - rows that came from Firsay's own feed (chat title "Firsay · ...");
-- texts under 30 characters and messages older than 30 days (Firsay rejects them anyway).
+- texts under 30 characters (one-line calls for KOLs excepted) and messages older than 30 days (Firsay rejects them anyway).
 
 The cursor (last handled offers.id) lives in data/firsay_asks_cursor.txt and moves only after
 Firsay accepted a call, so a failed call is repeated on the next run and nothing is sent twice.
@@ -36,6 +37,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
+from .kol_offers import is_short_call
+from .firsay_scrub import scrub
 from .firsay_feed import _parse_date, read_cursor, write_cursor
 
 LOGGER = logging.getLogger(__name__)
@@ -47,6 +50,7 @@ SCAN_LIMIT = 2000
 FIRST_RUN_DAYS = 7
 MAX_AGE_DAYS = 30
 MIN_TEXT = 30
+MIN_SHORT_CALL = 10  # "Kol series T DM me X" is a whole ask
 MAX_TEXT = 4000
 OFF_VALUES = {"0", "false", "off", "no"}
 PUBLIC_URL_RE = re.compile(r"^https://t\.me/(?!c/)[A-Za-z][A-Za-z0-9_]{3,31}/\d+$")
@@ -111,13 +115,17 @@ def sender_username(sender_name: object) -> str:
     return match.group(1) if match else ""
 
 
+def says_enough(text: str) -> bool:
+    return len(text) >= MIN_TEXT or (len(text) >= MIN_SHORT_CALL and is_short_call(" ".join(text.split())))
+
+
 def to_item(row: sqlite3.Row | dict, now: datetime | None = None) -> dict | None:
     """One offers row -> one Firsay ask, or None when the row must not be sent."""
     now = now or datetime.now(timezone.utc)
     url = str(row["source_url"] or "")
     username = sender_username(row["sender_name"])
     text = str(row["text"] or "").strip()
-    if not is_public_url(url) or not username or len(text) < MIN_TEXT:
+    if not is_public_url(url) or not username or not says_enough(text):
         return None
     if str(row["chat_title"] or "").startswith(FIRSAY_TITLE_PREFIX):
         return None
@@ -137,9 +145,10 @@ def to_item(row: sqlite3.Row | dict, now: datetime | None = None) -> dict | None
 def to_closed_item(row: sqlite3.Row | dict, now: datetime | None = None) -> dict | None:
     """One offers row of a closed group -> an ask with nothing that names the group or the sender."""
     now = now or datetime.now(timezone.utc)
-    text = str(row["text"] or "").strip()
+    original = str(row["text"] or "").strip()
+    text = scrub(original)
     published = _parse_date(row["message_date"])
-    if (not CLOSED_URL_RE.match(str(row["source_url"] or "")) or len(text) < MIN_TEXT
+    if (not CLOSED_URL_RE.match(str(row["source_url"] or "")) or not says_enough(original)
             or str(row["chat_title"] or "").startswith(FIRSAY_TITLE_PREFIX)
             or now - published > timedelta(days=MAX_AGE_DAYS)):
         return None

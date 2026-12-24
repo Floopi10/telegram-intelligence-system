@@ -7,6 +7,8 @@ from pathlib import Path
 from offer_parser import firsay_asks
 from offer_parser.batch import RunStats, push_firsay_asks
 from offer_parser.firsay_asks import AsksConfig, push_once
+from offer_parser.firsay_scrub import scrub
+from offer_parser.kol_offers import detect
 from test_firsay_asks import PushTest as Base, record
 
 
@@ -43,6 +45,34 @@ class ClosedAsksTest(Base):
         bodies = [row["body"] for row in self.storage.outbox_due()]
         self.assertEqual(len(bodies), 1)
         self.assertIn("https://t.me/c/1234567890/2", bodies[0])
+
+    def test_personal_data_inside_the_text_stays_in_the_parser(self):
+        text = ("Hey, Anna Petrova from Moonfrog ($FROG) here. We are looking for KOLs for our Solana token launch, "
+                "10k+ followers, $200 per post. Write @anna_bd or t.me/moonfrog, moonfrog.xyz/kols, anna@moonfrog.xyz, "
+                "WhatsApp +380 67 123 45 67, wallet 0x52908400098527886E0F7030069857D2E4169EE7. Анна Петрова, 王伟")
+        hidden = ("anna", "petrova", "moonfrog", "frog", "t.me", ".xyz", "@", "380", "123", "0x", "анна", "петрова", "王", "whatsapp")
+        row = {"id": 5, "source_url": "https://t.me/c/1234567890/5", "chat_title": "Secret Deals", "sender_name": "@anna_bd",
+               "message_date": record(1).message_date if hasattr(record(1), "message_date") else "", "matched_rules": "kol: solana", "text": text}
+        item = firsay_asks.to_closed_item(row)
+        self.assertIsNotNone(item)
+        for word in hidden:
+            self.assertNotIn(word, item["text"].lower())
+        for fact in ("looking for KOLs", "Solana token launch", "10k+ followers", "$200 per post"):
+            self.assertIn(fact, item["text"])
+
+    def test_names_no_rule_could_catch_do_not_pass(self):
+        for text in ("we need KOLs, ask Bob Lee at Tigerfish Labs", "ask bob.lee or tiger_fish", "ищем инфлюенсеров, писать Маше Ивановой",
+                     "BOB says we need KOLs", "call 0671234567 or 067-123-45-67", "Will and Max need KOLs", "code bob2026", "bob/tigerfish need kols", "ｂｏｂ needs KOLs"):
+            clean = scrub(text).lower()
+            for word in ("bob", "lee", "will", "max", "2026", "tiger", "fish", "labs", "маш", "иванов", "067", "ｂｏｂ"):
+                self.assertNotIn(word, clean, text)
+
+    def test_one_line_call_is_an_ask_and_a_creator_offering_himself_is_not(self):
+        for text in ("Kol series T DM me  X", "KOLs hmu", "kol dm me", "нужны колы в лс"):
+            self.assertTrue(detect(text).is_offer, text)
+        for text in ("DM", "KOL here, DM me", "I'm a KOL dm me", "active kol dm", "KOL available, dm for collab", "any KOL? dm", "best kols, dm for price"):
+            self.assertFalse(detect(text).is_offer, text)
+        self.assertEqual(scrub("Kol series T DM me  X"), "Kol series T DM me X")
 
 
 del Base

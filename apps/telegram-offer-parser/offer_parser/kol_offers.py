@@ -120,6 +120,20 @@ PAY_RE = re.compile(
 CONTACT_RE = re.compile(r"(?:@[A-Za-z0-9_]{4,32}|https?://t\.me/[A-Za-z0-9_+/-]{3,64}|https?://(?:x|twitter)\.com/[A-Za-z0-9_]{1,15})")
 DM_RE = re.compile(r"\b(?:dm|dms|pm|hmu|inbox)\b|в лс|в личку|в личные", re.IGNORECASE)
 
+# "Kol series T DM me X", "KOLs hmu" (owner 24.12): small chats ask in one short line, with no "looking for" and no price.
+# Only a KOL word followed by "write to me" counts. Creators who offer themselves write the same words
+# ("KOL here, DM me", "active KOL, dm for collab"), so any sign of an offer turns the rule off.
+SHORT_CALL_MAX = 80
+SHORT_CALL_RE = re.compile(
+    r"\b(?:kols?|influencers?|shillers?|callers?|raiders?|колы|колов|инфлюенсер\w*|блогер\w*)\b.{0,40}(?:\b(?:dm|pm|hmu|inbox)(?: me)?\b|в лс|в личку)", re.IGNORECASE)
+SHORT_CALL_OFFER = re.compile(
+    r"\b(?:i|i'm|im|my|we|our|here|available|open|active|top|best|verified|experienced|service|services|rates?|price|cheap|offer|promo|promotion|"
+    r"for|free|your|you|u|я|мы|мой|мои|наш|наши|предлагаю|agency|manager|sell|selling|have|got|don't|no|not)\b|[?%]|https?:|t\.me/", re.IGNORECASE)
+
+
+def is_short_call(clean: str) -> bool:
+    return len(clean) <= SHORT_CALL_MAX and bool(SHORT_CALL_RE.search(clean)) and not SHORT_CALL_OFFER.search(clean)
+
 
 @dataclass(frozen=True)
 class KolOffer:
@@ -135,6 +149,9 @@ class KolOffer:
 def detect(text: str) -> KolOffer:
     # Curly apostrophes ("you’re") would slip past the seller rules.
     clean = " ".join(str(text or "").replace("’", "'").replace("‘", "'").split())
+    if is_short_call(clean) and not any(p.search(clean) for p in (*SCAM, *SELLER, *NOT_A_GIG)):
+        niches = tuple(name for name, pattern in NICHES if re.search(pattern, clean, re.IGNORECASE))
+        return KolOffer(True, "short_call", 5, niches, "", tuple(dict.fromkeys(CONTACT_RE.findall(clean)))[:4], ("short_call",))
     if len(clean) < 20:
         return KolOffer(False, "too_short")
     if any(p.search(clean) for p in SCAM):
