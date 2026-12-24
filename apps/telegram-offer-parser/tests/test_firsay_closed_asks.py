@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from unittest.mock import patch
 from pathlib import Path
 
 from offer_parser import firsay_asks
-from offer_parser.batch import RunStats, push_firsay_asks
+from offer_parser.batch import RunStats, note_closed_asks, push_firsay_asks
+from offer_parser.closed_cards import card, earlier_refs
 from offer_parser.firsay_asks import AsksConfig, push_once
 from offer_parser.firsay_scrub import scrub
 from offer_parser.kol_offers import detect
@@ -33,7 +35,7 @@ class ClosedAsksTest(Base):
         self.assertEqual(set(closed[0]), {"closed", "ref", "kind", "text", "publishedAt"})
         for hidden in ("t.me/c/", "Secret Deals", "alice_bd"):
             self.assertNotIn(hidden, str(closed))
-        self.assertEqual(result.closed_links, [f"#{closed[0]['ref']} https://t.me/c/1234567890/2"])
+        self.assertEqual(result.closed_refs, [closed[0]["ref"]])
 
     def test_owner_gets_the_number_and_the_link(self):
         self.save_both()
@@ -41,10 +43,38 @@ class ClosedAsksTest(Base):
         with patch.object(firsay_asks.AsksConfig, "from_env", return_value=cfg), \
                 patch.object(firsay_asks, "post_items", self.closed_post), \
                 patch.object(firsay_asks.push_once, "__defaults__", (self.closed_post,)):
-            push_firsay_asks(self.db, Path(self.dir.name), RunStats(mode="tg"), self.storage, "me")
+            stats = RunStats(mode="tg")
+            refs = push_firsay_asks(self.db, Path(self.dir.name), stats)
+
+        async def about(_client, username):
+            self.assertEqual(username, "alice_bd")
+            return "BD at Moonfrog, moonfrog.xyz"
+
+        with patch("offer_parser.closed_cards.enqueue_cards.__defaults__", (about,)):
+            for _ in range(2):  # a second run sends nothing again
+                asyncio.run(note_closed_asks(None, self.storage, refs, "me", stats))
         bodies = [row["body"] for row in self.storage.outbox_due()]
         self.assertEqual(len(bodies), 1)
-        self.assertIn("https://t.me/c/1234567890/2", bodies[0])
+        for part in (f"#ask{refs[0]} ", "https://t.me/c/1234567890/2", "Secret Deals", "@alice_bd", "BD at Moonfrog", "moonfrog.xyz"):
+            self.assertIn(part, bodies[0])
+        self.assertNotIn("Вопрос автору", bodies[0])
+        self.assertNotIn("Moonfrog", stats.line())
+
+    def test_no_company_named_gives_the_owner_a_question_to_ask(self):
+        row = {"id": 133, "chat_title": "Chat", "sender_name": "@steve", "text": "Kol series T DM me X", "matched_rules": "kol: any",
+               "source_url": "https://t.me/c/1/2"}
+        for about in ("", None, "just steve, dm @steve"):
+            note = card(row, about)
+            self.assertIn("Компания не названа", note)
+            self.assertIn("Which project is it for?", note)
+        self.assertIn("$FROG", card({**row, "text": "KOLs for $FROG, dm"}, ""))
+        self.assertIn("без username", card({**row, "sender_name": "неизвестно"}, None))
+
+    def test_bare_number_lines_sent_before_become_notes(self):
+        self.save_both()
+        ref = self.db.execute("SELECT id FROM offers WHERE source_url LIKE '%/c/%'").fetchone()[0]
+        self.storage.enqueue_message(dedupe_key=f"firsay-closed:#{ref}", target="me", body=f"Firsay: просьбы\n#{ref} https://t.me/c/1234567890/2")
+        self.assertEqual(earlier_refs(self.db), [ref])
 
     def test_personal_data_inside_the_text_stays_in_the_parser(self):
         text = ("Hey, Anna Petrova from Moonfrog ($FROG) here. We are looking for KOLs for our Solana token launch, "

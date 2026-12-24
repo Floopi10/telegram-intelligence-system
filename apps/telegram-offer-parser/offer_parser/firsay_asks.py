@@ -9,7 +9,7 @@ What is never sent:
 - messages of closed chats, unless FIRSAY_ASKS_CLOSED=1. Then the row goes out as {closed, ref, kind,
   text, publishedAt}: no link, no group, no sender, and the text keeps only the words of a fixed list
   (firsay_scrub): any name, project, @username, link or phone number in it becomes "~". Firsay keeps only its own retelling of the facts,
-  and the owner gets "ask #ref -> link" so he can find the original and make the intro;
+  and the owner gets a note with the original (closed_cards) to make the intro;
 - rows without the sender's Telegram username (Firsay needs somebody to write to);
 - rows that came from Firsay's own feed (chat title "Firsay · ...");
 - texts under 30 characters (one-line calls for KOLs excepted) and messages older than 30 days (Firsay rejects them anyway).
@@ -163,16 +163,6 @@ def to_closed_item(row: sqlite3.Row | dict, now: datetime | None = None) -> dict
     }
 
 
-def closed_links(connection: sqlite3.Connection, accepted: list) -> list[str]:
-    """"#ref link" lines for the owner: Firsay shows only the number of a closed ask."""
-    refs = [int(ref) for ref in accepted if str(ref).isdigit()]
-    if not refs:
-        return []
-    marks = ",".join("?" * len(refs))
-    rows = connection.execute(f"SELECT id, source_url FROM offers WHERE id IN ({marks}) ORDER BY id", refs)
-    return [f"#{row[0]} {row[1]}" for row in rows.fetchall()]
-
-
 def start_cursor(connection: sqlite3.Connection, cursor_path: Path) -> int:
     saved = read_cursor(cursor_path)
     if saved.isdigit():
@@ -231,7 +221,7 @@ class PushResult:
     sent: int = 0
     added: int = 0
     skipped: int = 0
-    closed_links: list[str] = field(default_factory=list)
+    closed_refs: list[str] = field(default_factory=list)  # the owner gets a note on each (closed_cards)
 
     def line(self) -> str:
         return f"asks_sent={self.sent} asks_added={self.added}"
@@ -256,7 +246,7 @@ def push_once(
         result.sent += len(batch)
         result.added += int(answer.get("added") or 0)
         result.skipped += int(answer.get("skipped") or 0)
-        result.closed_links += closed_links(connection, answer.get("refs") or [])
+        result.closed_refs += [str(ref) for ref in answer.get("refs") or []]
         cursor = batch[-1][0]
         write_cursor(config.cursor_path, str(cursor))
     if len(batches) <= MAX_CALLS and scanned_to > cursor:

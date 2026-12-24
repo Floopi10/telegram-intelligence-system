@@ -86,7 +86,8 @@ async def collect(client, storage, allowed: set[int], days: int) -> dict[str, in
 
 async def run(days: int) -> str:
     from .batch import _ids_env, drain, ensure_tables, load_cursors, make_client, make_settings
-    from .firsay_asks import BATCH, AsksConfig, closed_links, closed_since, post_items, push_once
+    from .firsay_asks import BATCH, AsksConfig, closed_since, post_items, push_once
+    from .closed_cards import enqueue_cards
     from .kol_scan import extra_chats
     from .storage import Storage
 
@@ -102,11 +103,11 @@ async def run(days: int) -> str:
         allowed = (set(load_cursors(connection)) | set(extra_chats(connection))) - _ids_env("PARSER_SKIP_CHATS")
         count = await collect(client, storage, allowed, days)
         config = AsksConfig.from_env(settings.database_path.parent)
-        added, links, sent = 0, [], 0
+        added, refs, sent = 0, [], 0
         if config is not None:
             # the public ones, and what is behind the cursor anyway
             first = push_once(connection, config)
-            added, links, sent = first.added, first.closed_links, first.sent
+            added, refs, sent = first.added, first.closed_refs, first.sent
             if config.closed:
                 items = closed_since(connection, days)
                 for start in range(0, len(items), BATCH):
@@ -115,14 +116,11 @@ async def run(days: int) -> str:
                         raise ValueError("Firsay did not accept the asks")
                     sent += len(items[start:start + BATCH])
                     added += int(answer.get("added") or 0)
-                    links += closed_links(connection, answer.get("refs") or [])
-        for start in range(0, len(links), 30):
-            lines = links[start:start + 30]
-            storage.enqueue_message(dedupe_key=f"firsay-closed:{lines[0].split()[0]}", target=settings.notify_target,
-                                    body="Firsay: просьбы из закрытых групп\n" + "\n".join(lines))
+                    refs += [str(ref) for ref in answer.get("refs") or []]
+        await enqueue_cards(client, storage, refs, settings.notify_target)
         await drain(client, storage)
         numbers = " ".join(f"{name}={value}" for name, value in count.items())
-        return f"ASKS_BACKFILL chats={len(allowed)} {numbers} sent={sent} added={added} closed_added={len(links)}"
+        return f"ASKS_BACKFILL chats={len(allowed)} {numbers} sent={sent} added={added} closed_added={len(refs)}"
     finally:
         try:
             await client.disconnect()
