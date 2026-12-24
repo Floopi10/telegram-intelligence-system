@@ -16,6 +16,10 @@ on:
         description: "Instead of a normal run: scan the account for KOL offers (every 2 weeks)"
         type: boolean
         default: false
+      asks_backfill:
+        description: "Instead of a normal run: asks of the last 7 days from the groups it reads go to Firsay"
+        type: boolean
+        default: false
 
 # one run at a time: runs share the state (cursors, outbox)
 concurrency:
@@ -83,7 +87,7 @@ jobs:
 
       - name: Is the X search due
         id: x
-        if: inputs.kol_scan != true
+        if: inputs.kol_scan != true && inputs.asks_backfill != true
         run: echo "due=$(python -m offer_parser.batch --x-due)" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium
@@ -109,6 +113,8 @@ jobs:
         run: |
           if [ "${{ inputs.kol_scan }}" = "true" ]; then
             python -m offer_parser.kol_scan
+          elif [ "${{ inputs.asks_backfill }}" = "true" ]; then
+            python -m offer_parser.asks_backfill
           elif [ "${{ steps.x.outputs.due }}" = "1" ] && [ "${{ steps.chromium.outcome }}" = "success" ]; then
             python -m offer_parser.batch --x
           else
