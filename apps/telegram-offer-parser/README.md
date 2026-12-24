@@ -130,6 +130,7 @@ FIRSAY_FEED_INTERVAL_MIN=60       # как часто забирать лент�
 FIRSAY_FEED_MAX_PAGES=5           # страниц за один заход
 FIRSAY_ASKS_PUSH=1                # 0 — не отправлять свои офферы в Firsay
 FIRSAY_ASKS_INTERVAL_MIN=60       # как часто отправлять
+FIRSAY_ASKS_CLOSED=0              # 1 — отправлять и просьбы закрытых групп: без имени, группы и ссылки
 FIRSAY_ASKS_URL=https://firsay.io/api/asks
 ```
 
