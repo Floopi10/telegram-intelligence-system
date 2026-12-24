@@ -6,8 +6,9 @@ collabs, ambassador hiring) are exactly such asks. Once an hour the new rows of 
 table with item_kind "offer" are posted to POST /api/asks.
 
 What is never sent:
-- messages of private chats: only rows whose link is https://t.me/<username>/<id> go out,
-  never t.me/c/...;
+- messages of closed chats, unless FIRSAY_ASKS_CLOSED=1. Then the row goes out as {closed, ref, kind,
+  text, publishedAt}: no link, no group, no sender. Firsay keeps only its own retelling of the facts,
+  and the owner gets "ask #ref -> link" so he can find the original and make the intro;
 - rows without the sender's Telegram username (Firsay needs somebody to write to);
 - rows that came from Firsay's own feed (chat title "Firsay · ...");
 - texts under 30 characters and messages older than 30 days (Firsay rejects them anyway).
@@ -17,7 +18,8 @@ Firsay accepted a call, so a failed call is repeated on the next run and nothing
 Nothing of the items goes to the log: only counts.
 
 Env: FIRSAY_FEED_TOKEN (required to turn it on, the same token firsay_feed uses),
-FIRSAY_ASKS_PUSH (0 turns the push off, default on), FIRSAY_ASKS_URL,
+FIRSAY_ASKS_PUSH (0 turns the push off, default on), FIRSAY_ASKS_CLOSED (1 also sends asks of
+closed groups, default off), FIRSAY_ASKS_URL,
 FIRSAY_ASKS_INTERVAL_MIN (default 60).
 """
 from __future__ import annotations
@@ -29,7 +31,7 @@ import re
 import sqlite3
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
@@ -48,6 +50,7 @@ MIN_TEXT = 30
 MAX_TEXT = 4000
 OFF_VALUES = {"0", "false", "off", "no"}
 PUBLIC_URL_RE = re.compile(r"^https://t\.me/(?!c/)[A-Za-z][A-Za-z0-9_]{3,31}/\d+$")
+CLOSED_URL_RE = re.compile(r"^https://t\.me/c/\d+/\d+$")
 USERNAME_RE = re.compile(r"^@([A-Za-z0-9_]{4,32})$")
 FIRSAY_TITLE_PREFIX = "Firsay"
 
@@ -71,6 +74,7 @@ class AsksConfig:
     token: str
     interval_s: int
     cursor_path: Path
+    closed: bool = False
 
     @classmethod
     def from_env(cls, data_dir: Path) -> "AsksConfig | None":
@@ -86,6 +90,7 @@ class AsksConfig:
             token=token,
             interval_s=max(15, minutes) * 60,
             cursor_path=data_dir / "firsay_asks_cursor.txt",
+            closed=os.getenv("FIRSAY_ASKS_CLOSED", "0").strip().lower() in {"1", "true", "on", "yes"},
         )
 
 
@@ -129,6 +134,34 @@ def to_item(row: sqlite3.Row | dict, now: datetime | None = None) -> dict | None
     }
 
 
+def to_closed_item(row: sqlite3.Row | dict, now: datetime | None = None) -> dict | None:
+    """One offers row of a closed group -> an ask with nothing that names the group or the sender."""
+    now = now or datetime.now(timezone.utc)
+    text = str(row["text"] or "").strip()
+    published = _parse_date(row["message_date"])
+    if (not CLOSED_URL_RE.match(str(row["source_url"] or "")) or len(text) < MIN_TEXT
+            or str(row["chat_title"] or "").startswith(FIRSAY_TITLE_PREFIX)
+            or now - published > timedelta(days=MAX_AGE_DAYS)):
+        return None
+    return {
+        "closed": True,
+        "ref": str(row["id"]),
+        "kind": ask_kind(str(row["matched_rules"] or "")),
+        "text": text[:MAX_TEXT],
+        "publishedAt": published.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+    }
+
+
+def closed_links(connection: sqlite3.Connection, accepted: list) -> list[str]:
+    """"#ref link" lines for the owner: Firsay shows only the number of a closed ask."""
+    refs = [int(ref) for ref in accepted if str(ref).isdigit()]
+    if not refs:
+        return []
+    marks = ",".join("?" * len(refs))
+    rows = connection.execute(f"SELECT id, source_url FROM offers WHERE id IN ({marks}) ORDER BY id", refs)
+    return [f"#{row[0]} {row[1]}" for row in rows.fetchall()]
+
+
 def start_cursor(connection: sqlite3.Connection, cursor_path: Path) -> int:
     saved = read_cursor(cursor_path)
     if saved.isdigit():
@@ -140,7 +173,9 @@ def start_cursor(connection: sqlite3.Connection, cursor_path: Path) -> int:
     ).fetchone()[0])
 
 
-def pending(connection: sqlite3.Connection, after_id: int) -> tuple[list[tuple[int, dict]], int]:
+def pending(
+    connection: sqlite3.Connection, after_id: int, closed: bool = False,
+) -> tuple[list[tuple[int, dict]], int]:
     """New offer rows as [(row id, item)] plus the id of the last row looked at."""
     rows = connection.execute(
         """SELECT id, chat_title, sender_name, message_date, text, matched_rules, source_url
@@ -151,7 +186,8 @@ def pending(connection: sqlite3.Connection, after_id: int) -> tuple[list[tuple[i
     now = datetime.now(timezone.utc)
     items = []
     for row in rows:
-        item = to_item(dict(zip(columns, row)), now)
+        record = dict(zip(columns, row))
+        item = to_item(record, now) or (to_closed_item(record, now) if closed else None)
         if item is not None:
             items.append((int(row[0]), item))
     return items, int(rows[-1][0]) if rows else after_id
@@ -172,6 +208,7 @@ class PushResult:
     sent: int = 0
     added: int = 0
     skipped: int = 0
+    closed_links: list[str] = field(default_factory=list)
 
     def line(self) -> str:
         return f"asks_sent={self.sent} asks_added={self.added}"
@@ -187,7 +224,7 @@ def push_once(
     """
     result = PushResult()
     cursor = start_cursor(connection, config.cursor_path)
-    items, scanned_to = pending(connection, cursor)
+    items, scanned_to = pending(connection, cursor, config.closed)
     batches = [items[start:start + BATCH] for start in range(0, len(items), BATCH)]
     for batch in batches[:MAX_CALLS]:
         answer = post(config, [item for _, item in batch])
@@ -196,6 +233,7 @@ def push_once(
         result.sent += len(batch)
         result.added += int(answer.get("added") or 0)
         result.skipped += int(answer.get("skipped") or 0)
+        result.closed_links += closed_links(connection, answer.get("refs") or [])
         cursor = batch[-1][0]
         write_cursor(config.cursor_path, str(cursor))
     if len(batches) <= MAX_CALLS and scanned_to > cursor:

@@ -503,15 +503,26 @@ async def pull_firsay(pipeline, connection, data_dir: Path, stats: RunStats) -> 
     return True
 
 
-def push_firsay_asks(connection, data_dir: Path, stats: RunStats) -> None:
-    """Own offers from public groups to Firsay's ask feed, once an hour; never fails the run."""
+def push_firsay_asks(connection, data_dir: Path, stats: RunStats, storage=None, target: str = "") -> None:
+    """Own offers to Firsay's ask feed, once an hour; never fails the run.
+
+    For asks of closed groups the owner gets "#number link": Firsay shows only the number.
+    """
     from .firsay_asks import AsksConfig, push_once
 
     config = AsksConfig.from_env(data_dir)
     if config is None or not due(connection, FIRSAY_ASKS_KEY, config.interval_s // 60):
         return
     try:
-        stats.notes.append(push_once(connection, config).line())
+        result = push_once(connection, config)
+        stats.notes.append(result.line())
+        for start in range(0, len(result.closed_links), 30):
+            lines = result.closed_links[start:start + 30]
+            if storage is not None and target:
+                storage.enqueue_message(
+                    dedupe_key=f"firsay-closed:{lines[0].split()[0]}", target=target,
+                    body="Firsay: просьбы из закрытых групп\n" + "\n".join(lines),
+                )
     except Exception as exc:  # the unsent rows stay behind the cursor for the next hour
         LOGGER.warning("Firsay не принял офферы: %s", type(exc).__name__)
         stats.notes.append(f"asks_error={type(exc).__name__}")
@@ -650,7 +661,7 @@ async def run(with_x: bool) -> RunStats:
         pipeline = build_pipeline(settings, storage)
         await read_telegram_patiently(client, pipeline, connection, stats)
         firsay_enabled = await pull_firsay(pipeline, connection, data_dir, stats)
-        push_firsay_asks(connection, data_dir, stats)
+        push_firsay_asks(connection, data_dir, stats, storage, settings.notify_target)
         if with_x and x_search_due(connection):
             await search_x(pipeline, connection, stats)
         update_radar(connection, stats)
