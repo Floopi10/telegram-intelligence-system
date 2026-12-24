@@ -17,10 +17,16 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+# What the other asks name; Telegram's search matches whole words and their beginnings.
+NEED_WORDS = (
+    "market maker", "market making", "listing", "audit", "auditor", "marketing", "marketer", "investor", "investors",
+    "looking for partners", "partnership", "designer", "video editor", "developer", "looking for dev", "need dev", "business development",
+    "маркетолог", "маркетмейкер", "листинг", "аудит", "дизайнер", "разработчик", "инвестор",
+)
 LOGGER = logging.getLogger("offer_parser.asks_backfill")
 
 
-def record_of(message, offer):
+def record_of(message, offer, need: str = ""):
     from telethon.utils import get_display_name
 
     from .kol_pipeline import message_url
@@ -30,7 +36,7 @@ def record_of(message, offer):
     return OfferRecord(
         chat_id=message.chat_id, message_id=message.id, chat_title=get_display_name(message.chat) or str(message.chat_id),
         sender_id=None, sender_name=f"@{author}" if author else "неизвестно", message_date=message.date.astimezone(timezone.utc),
-        text=message.message, score=offer.score, matched_rules="kol: " + ", ".join(offer.niches or ("any",)),
+        text=message.message, score=offer.score, matched_rules=f"need: {need}" if need else "kol: " + ", ".join(offer.niches or ("any",)),
         compensation=offer.pay, source_url=message_url(message.chat_id, getattr(message.chat, "username", None), message.id),
     )
 
@@ -40,11 +46,12 @@ async def collect(client, storage, allowed: set[int], days: int) -> dict[str, in
 
     from .kol_offers import detect
     from .kol_scan import KEYWORDS, is_group
+    from .need_asks import ITEM_KIND, need_kind
 
     since = datetime.now(timezone.utc) - timedelta(days=days)
     seen: set[tuple[int, int]] = set()
     count = {"checked": 0, "asks": 0, "new": 0, "closed": 0}
-    for keyword in KEYWORDS:
+    for keyword in (*KEYWORDS, *NEED_WORDS):
         for _ in range(2):
             try:
                 async for message in client.iter_messages(None, search=keyword, limit=None):
@@ -56,12 +63,17 @@ async def collect(client, storage, allowed: set[int], days: int) -> dict[str, in
                     seen.add(key)
                     count["checked"] += 1
                     offer = detect(message.message)
-                    if not offer.is_offer:
+                    need = "" if offer.is_offer else need_kind(message.message)
+                    if not offer.is_offer and not need:
+                        # why a message with a KOL word is no ask: a number per reason, no text
+                        count[f"no_{offer.reason}"] = count.get(f"no_{offer.reason}", 0) + 1
                         continue
-                    record = record_of(message, offer)
+                    record = record_of(message, offer, need)
+                    if need:
+                        count[f"need_{need}"] = count.get(f"need_{need}", 0) + 1
                     count["asks"] += 1
                     count["closed"] += int(str(record.source_url or "").startswith("https://t.me/c/"))
-                    saved, _reason = storage.save_unique(record, "offer")
+                    saved, _reason = storage.save_unique(record, ITEM_KIND if need else "offer")
                     count["new"] += int(bool(saved))
                 break
             except FloodWaitError as error:

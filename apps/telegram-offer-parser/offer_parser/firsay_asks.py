@@ -100,6 +100,8 @@ class AsksConfig:
 
 def ask_kind(matched_rules: str) -> str:
     rules = matched_rules or ""
+    if rules.startswith("need: "):
+        return rules[len("need: "):]
     if KOL_RULE_RE.search(rules):
         return "kols"
     return next((kind for kind, pattern in KIND_RULES if pattern.search(rules)), "kols")
@@ -188,7 +190,7 @@ def pending(
     """New offer rows as [(row id, item)] plus the id of the last row looked at."""
     rows = connection.execute(
         """SELECT id, chat_title, sender_name, message_date, text, matched_rules, source_url
-           FROM offers WHERE id > ? AND item_kind = 'offer' ORDER BY id LIMIT ?""",
+           FROM offers WHERE id > ? AND item_kind IN ('offer', 'ask') ORDER BY id LIMIT ?""",
         (after_id, SCAN_LIMIT),
     ).fetchall()
     columns = ("id", "chat_title", "sender_name", "message_date", "text", "matched_rules", "source_url")
@@ -206,7 +208,7 @@ def closed_since(connection: sqlite3.Connection, days: int) -> list[dict]:
     """Asks of closed groups of the last days, whatever the cursor says. Firsay skips a number it already has."""
     columns = ("id", "chat_title", "sender_name", "message_date", "text", "matched_rules", "source_url")
     rows = connection.execute(
-        f"SELECT {', '.join(columns)} FROM offers WHERE item_kind = 'offer' AND source_url LIKE 'https://t.me/c/%' ORDER BY id DESC LIMIT ?",
+        f"SELECT {', '.join(columns)} FROM offers WHERE item_kind IN ('offer', 'ask') AND source_url LIKE 'https://t.me/c/%' ORDER BY id DESC LIMIT ?",
         (SCAN_LIMIT,)).fetchall()
     now = datetime.now(timezone.utc)
     records = [dict(zip(columns, row)) for row in rows]

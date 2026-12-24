@@ -21,6 +21,7 @@ from .firsay_feed import FeedConfig, firsay_feed_loop
 from .gig_pipeline import gig_target, process_gig
 from . import x_gig_search
 from .kol_pipeline import process_kol
+from .need_asks import process_need
 from .health_report import build_report, health_report_loop, report_hour
 from .outbox import outbox_loop
 from .matcher import MatchResult, OfferMatcher
@@ -270,6 +271,14 @@ class MessagePipeline:
             and self.knowledge_storage is not None
         ):
             await self._guarded(self._handle_knowledge, self.knowledge_storage, "knowledge", event, text)
+        if title is not None and not kol:
+            # last: a message another stream keeps stays there
+            try:
+                await process_need(self, event, text, title)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("Фильтр просьб упал на сообщении %s/%s", event.chat_id, event.id)
 
     async def _kol(self, event, text: str, title: str) -> bool:
         try:
