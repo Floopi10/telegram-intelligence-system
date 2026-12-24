@@ -277,6 +277,12 @@ class BatchHookTest(unittest.TestCase):
         self.assertEqual(stats.notes, ["asks_error=TimeoutError"])
         self.assertEqual(read_cursor(Path(self.dir.name) / "firsay_asks_cursor.txt"), "")
 
+    def test_an_http_failure_shows_its_status(self):
+        def fail(cfg, items):
+            raise urllib.error.HTTPError(cfg.url, 401, "unauthorized", None, None)
+
+        self.assertEqual(self.run_hook({"FIRSAY_FEED_TOKEN": "x" * 40}, fail).notes, ["asks_error=HTTP401"])
+
 
 if __name__ == "__main__":
     unittest.main()
